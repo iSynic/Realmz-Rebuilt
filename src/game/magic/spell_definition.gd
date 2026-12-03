@@ -37,6 +37,7 @@ var damage_type: int
 var spell_class: int
 var in_combat: bool
 var in_camp: bool
+var script_hooks: Dictionary = {}
 
 
 func _init(definition_id: String, native_id: int, display_name: String, spell_description: String = "") -> void:
@@ -90,4 +91,5 @@ func with_scenario_adjustments(extra_save_adjust: int, force_affect: bool) -> Sp
 	result.spell_class = spell_class
 	result.in_combat = in_combat
 	result.in_camp = in_camp
+	result.script_hooks = script_hooks.duplicate()
 	return result

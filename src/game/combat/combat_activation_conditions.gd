@@ -33,14 +33,16 @@ func _init(context: CombatContext, monster_actions: CombatMonsterActions) -> voi
 	_animated = CombatCharmedCharacterAutomation.new(context, monster_actions)
 
 
-## True while charm, confusion or fear owns the active party actor's activation.
-static func automates(combat: CombatState, character: CharacterState) -> bool:
+## True while charm, berserk, confusion or fear owns the active party actor's activation.
+static func automates(combat: CombatState, character: CharacterState, definitions: Dictionary = {}) -> bool:
 	if combat == null or character == null or combat.turns.active_actor_id() != character.id:
 		return false
+	if ActorEffectiveState.has_character_trait(character, &"berserk", definitions):
+		return true
 	var turn := combat.turns.active_turn
 	if turn != null and turn.action in [FLEE_QUESTION_ACTION, STAY_ACTION]:
 		return false
-	return character.traitor or turn != null and turn.action in [ANIMATED_ACTION, FLEEING_ACTION]
+	return character.traitor or ActorEffectiveState.has_character_trait(character, &"charmed", definitions) or turn != null and turn.action in [ANIMATED_ACTION, FLEEING_ACTION]
 
 
 ## True while the active character waits for its Embrace Cowardice or Stay and Fight answer.
@@ -51,34 +53,40 @@ static func awaits_flee_question(combat: CombatState, actor_id: String) -> bool:
 
 ## True when the player may command the active character: a loyal one outside the flee question, or a charmed
 ## one that chose Stay and Fight (Castle clears its animation for the rest of the activation).
-static func accepts_commands(combat: CombatState, character: CharacterState) -> bool:
+static func accepts_commands(combat: CombatState, character: CharacterState, definitions: Dictionary = {}) -> bool:
 	if combat == null or character == null or awaits_flee_question(combat, character.id):
 		return false
+	if ActorEffectiveState.has_character_trait(character, &"berserk", definitions):
+		return false
 	var turn := combat.turns.active_turn
-	return not character.traitor or turn != null and combat.turns.active_actor_id() == character.id and turn.action == STAY_ACTION
+	var charmed := character.traitor or ActorEffectiveState.has_character_trait(character, &"charmed", definitions)
+	return not charmed or turn != null and combat.turns.active_actor_id() == character.id and turn.action == STAY_ACTION
 
 
 ## Runs the active character's forced activation, or prepares it for manual control.
 func process_character(state: GameState, content: RealmzContent, character: CharacterState, rng: RealmzRng, events: Array[DomainEvent]) -> StringName:
 	failure_result = null
 	var combat := state.combat
+	var defs: Dictionary = content.status_effects if content != null else {}
 	if combat.turns.active_turn == null:
-		if not _begin_character(state, character, rng, events):
+		if not _begin_character(state, content, character, rng, events):
 			return _finish_activation(state, content, rng, events)
 		# A confused last loyal character defects before acting, as Castle's partyloss check runs first.
 		if character.traitor and _context.rounds().finish_if_resolved(state, content, events):
 			return BREAK
+	var berserk := ActorEffectiveState.has_character_trait(character, &"berserk", defs)
+	var charmed := character.traitor or ActorEffectiveState.has_character_trait(character, &"charmed", defs)
 	var action := combat.turns.active_turn.action
-	if action in [FLEE_QUESTION_ACTION, STAY_ACTION]:
+	if not berserk and action in [FLEE_QUESTION_ACTION, STAY_ACTION]:
 		return BREAK
-	if character.traitor or action in [ANIMATED_ACTION, FLEEING_ACTION]:
-		return _run_animated(state, content, character, rng, events, action == FLEEING_ACTION)
+	if berserk or charmed or action in [ANIMATED_ACTION, FLEEING_ACTION]:
+		return _run_animated(state, content, character, rng, events, action == FLEEING_ACTION and not berserk, berserk)
 	return BREAK
 
 
 ## Castle getup.c:284-299 confusion; true when the monster loses this activation.
-func confused_monster_loses_turn(state: GameState, monster: MonsterState, rng: RealmzRng, events: Array[DomainEvent]) -> bool:
-	if not monster.conditions.is_active(ConditionRules.CONFUSED):
+func confused_monster_loses_turn(state: GameState, monster: MonsterState, rng: RealmzRng, events: Array[DomainEvent], definitions: Dictionary = {}) -> bool:
+	if not ActorEffectiveState.has_monster_condition(monster, ConditionRules.CONFUSED, definitions):
 		return false
 	var outcome := _roll_confusion(monster.id, monster.traitor, monster.conditions, true, rng, events)
 	if outcome == CONFUSION_TURNED:
@@ -89,14 +97,26 @@ func confused_monster_loses_turn(state: GameState, monster: MonsterState, rng: R
 	return outcome == CONFUSION_HELPLESS
 
 
-func _begin_character(state: GameState, character: CharacterState, rng: RealmzRng, events: Array[DomainEvent]) -> bool:
+func _begin_character(state: GameState, content: RealmzContent, character: CharacterState, rng: RealmzRng, events: Array[DomainEvent]) -> bool:
+	var defs: Dictionary = content.status_effects if content != null else {}
+	if _context.hooks != null and _context.hooks.is_active():
+		var hook_turn := _context.hooks.on_turn_start(state, content, &"character", character.id, state.combat.turns.round_number, rng, events)
+		if character.current_health <= 0:
+			_context.actions().mark_character_bleeding(state, character, true)
+			CombatOccupancyRules.remove_defeated_position(state.combat, character.id, true)
+			return false
+		if hook_turn.get("skipTurn", false) == true:
+			events.append(DomainEvent.new(&"combat_turn_passed", {"actorId": character.id, "action": "hook-skipped"}))
+			return false
 	# Castle getup.c:209-210 skips a helpless character before charm, fear, confusion or setup.
-	if character.conditions.is_active(ConditionRules.HELPLESS):
+	if ActorEffectiveState.has_character_condition(character, ConditionRules.HELPLESS, defs):
 		events.append(DomainEvent.new(&"combat_turn_passed", {"actorId": character.id, "action": "incapacitated"}))
 		return false
 	# getup.c:211-231 animates charmed and already-frightened characters before confusion.
-	var animated := character.traitor or character.conditions.is_active(ConditionRules.RUNS_AWAY)
-	if (character.traitor or character.conditions.value(ConditionRules.ANIMATED) > -1) and character.conditions.is_active(ConditionRules.CONFUSED):
+	var berserk := ActorEffectiveState.has_character_trait(character, &"berserk", defs)
+	var charmed := character.traitor or ActorEffectiveState.has_character_trait(character, &"charmed", defs)
+	var animated := charmed or berserk or ActorEffectiveState.has_character_condition(character, ConditionRules.RUNS_AWAY, defs)
+	if (charmed or ActorEffectiveState.character_condition_value(character, ConditionRules.ANIMATED, defs) > -1) and ActorEffectiveState.has_character_condition(character, ConditionRules.CONFUSED, defs):
 		var outcome := _roll_confusion(character.id, character.traitor, character.conditions, false, rng, events)
 		if outcome == CONFUSION_HELPLESS:
 			events.append(DomainEvent.new(&"combat_turn_passed", {"actorId": character.id, "action": "incapacitated"}))
@@ -108,10 +128,10 @@ func _begin_character(state: GameState, character: CharacterState, rng: RealmzRn
 			# Castle leaves this activation animated, so the restored character acts automatically.
 			character.classic_traitor = 0
 		state.combat.reconcile_classic_counters(state.party)
-	_context.actions().prepare_character_turn(state.combat, character)
+	_context.actions().prepare_character_turn(state.combat, character, defs)
 	if animated:
 		# Fear newly rolled here waits for the next activation unless charm already animated it.
-		state.combat.turns.active_turn.action = FLEEING_ACTION if character.conditions.is_active(ConditionRules.RUNS_AWAY) else ANIMATED_ACTION
+		state.combat.turns.active_turn.action = ANIMATED_ACTION if berserk else (FLEEING_ACTION if ActorEffectiveState.has_character_condition(character, ConditionRules.RUNS_AWAY, defs) else ANIMATED_ACTION)
 	return true
 
 
@@ -135,10 +155,10 @@ func _roll_confusion(actor_id: String, hostile: bool, conditions: ConditionSet, 
 
 ## Castle combat.c:962-967 calls combatchoice, then ends the activation once fewer than two half-attacks remain.
 ## Fear runs the same choice with its step reversed (combatinfo-combatchoice.c:1569-1573).
-func _run_animated(state: GameState, content: RealmzContent, character: CharacterState, rng: RealmzRng, events: Array[DomainEvent], fleeing: bool) -> StringName:
+func _run_animated(state: GameState, content: RealmzContent, character: CharacterState, rng: RealmzRng, events: Array[DomainEvent], fleeing: bool, berserk: bool = false) -> StringName:
 	var attacked := false
 	for _choice: int in ANIMATED_CHOICE_LIMIT:
-		if not fleeing and not character.traitor:
+		if not fleeing and not berserk and not character.traitor and not ActorEffectiveState.has_character_trait(character, &"charmed", content.status_effects):
 			var duty := _animated.process_loyal_duties(state, content, character, rng, events)
 			if _animated.failure_result != null:
 				failure_result = _animated.failure_result
@@ -152,7 +172,7 @@ func _run_animated(state: GameState, content: RealmzContent, character: Characte
 				continue
 			if duty == CombatCharmedCharacterAutomation.DUTY_BANDAGED:
 				break
-		var shot := _animated.process_charmed_missile(state, content, character, rng, events)
+		var shot := CombatCharmedCharacterAutomation.NO_TARGET if berserk else _animated.process_charmed_missile(state, content, character, rng, events)
 		if _animated.failure_result != null:
 			failure_result = _animated.failure_result
 			return RETURN

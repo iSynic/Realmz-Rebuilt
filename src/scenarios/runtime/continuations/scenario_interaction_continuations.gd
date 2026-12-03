@@ -35,6 +35,30 @@ static func safe_choice(option_count: int) -> ScenarioRuntimeContinuation:
 	return ScenarioRuntimeContinuation.new(ScenarioRuntimeContinuation.SAFE_CHOICE, body)
 
 
+static func safe_acknowledge() -> ScenarioRuntimeContinuation:
+	return ScenarioRuntimeContinuation.new(ScenarioRuntimeContinuation.SAFE_ACKNOWLEDGE, ScenarioRuntimeContinuationBody.new())
+
+
+static func safe_character_pick(character_ids: Array[String]) -> ScenarioRuntimeContinuation:
+	var body := ScenarioCharacterPickContinuationBody.new()
+	body.character_ids.assign(character_ids)
+	return ScenarioRuntimeContinuation.new(ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK, body)
+
+
+static func safe_number_input(minimum: int, maximum: int) -> ScenarioRuntimeContinuation:
+	var body := ScenarioNumberInputContinuationBody.new()
+	body.minimum = minimum
+	body.maximum = maximum
+	return ScenarioRuntimeContinuation.new(ScenarioRuntimeContinuation.SAFE_NUMBER_INPUT, body)
+
+
+static func safe_companion_pick(companion_ids: Array[String], allow_cancel: bool = false) -> ScenarioRuntimeContinuation:
+	var body := ScenarioCompanionPickContinuationBody.new()
+	body.companion_ids.assign(companion_ids)
+	body.allow_cancel = allow_cancel
+	return ScenarioRuntimeContinuation.new(ScenarioRuntimeContinuation.SAFE_COMPANION_PICK, body)
+
+
 static func classic_choice(values: Array[int], gosub: bool) -> ScenarioRuntimeContinuation:
 	var body := ScenarioChoiceContinuationBody.new()
 	body.values.assign(values)

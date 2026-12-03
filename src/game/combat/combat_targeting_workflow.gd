@@ -21,7 +21,7 @@ func respond(state: GameState, content: RealmzContent, body: InteractionResponse
 
 
 func command(state: GameState, content: RealmzContent, operation: StringName, selection: CombatCastSelection, _rng: RealmzRng) -> CombatFlowResult:
-	if selection == null or not _active_character(state, selection.actor_id):
+	if selection == null or not _active_character(state, content, selection.actor_id):
 		return CombatFlowResult.rejected(&"invalid_cast_turn", "Only the active character may select combat targets.")
 	var commitment := CombatCastResources.pending(state)
 	if operation == &"abort_cast":
@@ -39,7 +39,7 @@ func command(state: GameState, content: RealmzContent, operation: StringName, se
 	var probe := probe_source(state, content, normalized)
 	if not probe.allowed: return probe.denial_result()
 	var checkpoint := state.to_data()
-	_context.actions().prepare_character_turn(state.combat, state.party.character_by_id(selection.actor_id))
+	_context.actions().prepare_character_turn(state.combat, state.party.character_by_id(selection.actor_id), content.status_effects)
 	if state.adventure_rules.free_targeting_cancellation:
 		state.combat.turns.clear_staged_random_item_power()
 	if not CombatCastResources.reserve(state, content, normalized):
@@ -146,7 +146,7 @@ func confirm(state: GameState, content: RealmzContent, body: InteractionResponse
 func commitment_is_valid(state: GameState, content: RealmzContent) -> bool:
 	var commitment := CombatCastResources.pending(state)
 	if commitment == null: return true
-	if not commitment.is_valid() or not _active_character(state, commitment.selection.actor_id): return false
+	if not commitment.is_valid() or not _active_character(state, content, commitment.selection.actor_id): return false
 	var preview := CombatCastResources.preview(state)
 	if preview == null or GameState.from_data(preview.to_data()) == null: return false
 	var selection := CombatCastSelection.from_data(commitment.selection.to_data())
@@ -175,11 +175,12 @@ func _resolve(state: GameState, content: RealmzContent, body: InteractionRespons
 	return blocked()
 
 
-func _active_character(state: GameState, actor_id: String) -> bool:
+func _active_character(state: GameState, content: RealmzContent, actor_id: String) -> bool:
 	if state == null or state.combat == null or state.combat.completed: return false
 	var combat := state.combat
 	var caster := state.party.character_by_id(actor_id)
-	return combat.turns.active_actor_id() == actor_id and caster != null and caster.current_health > 0 and CombatActivationConditions.accepts_commands(combat, caster) and combat.battlefield != null and combat.battlefield.actors.has_actor(actor_id) and combat.pending_reaction == null and combat.pending_monster_attack == null and combat.death_macros.pending_id().is_empty()
+	var defs: Dictionary = content.status_effects if content != null else {}
+	return combat.turns.active_actor_id() == actor_id and caster != null and caster.current_health > 0 and CombatActivationConditions.accepts_commands(combat, caster, defs) and combat.battlefield != null and combat.battlefield.actors.has_actor(actor_id) and combat.pending_reaction == null and combat.pending_monster_attack == null and combat.death_macros.pending_id().is_empty()
 
 
 static func blocked() -> CombatFlowResult:

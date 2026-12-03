@@ -82,7 +82,11 @@ func process_monster_turns(state: GameState, content: RealmzContent, rng: Realmz
 		var fresh_activation := turns.active_turn == null
 		if fresh_activation:
 			actor_statuses.set_guarding(monster.id, true)
-		if monster.conditions.is_active(ConditionRules.HELPLESS) or fresh_activation and _activation_conditions.confused_monster_loses_turn(state, monster, rng, events):
+			if _monster_turn_start_skips(state, content, monster, rng, events):
+				if _context.rounds().advance_turn_and_check_resolved(state, content, rng, events): break
+				guard -= 1
+				continue
+		if ActorEffectiveState.has_monster_condition(monster, ConditionRules.HELPLESS, content.status_effects) or fresh_activation and _activation_conditions.confused_monster_loses_turn(state, monster, rng, events, content.status_effects):
 			events.append(DomainEvent.new(&"combat_monster_action", {"actorId": monster.id, "action": "incapacitated"}))
 			if _context.rounds().advance_turn_and_check_resolved(state, content, rng, events):
 				break
@@ -92,7 +96,7 @@ func process_monster_turns(state: GameState, content: RealmzContent, rng: Realmz
 		if definition == null:
 			return CombatFlowResult.failed(&"missing_monster_definition", "Combat actor '%s' references missing definition '%s'." % [monster.id, monster.definition_id])
 		var selected_plan: Dictionary = {}
-		var active_turn := _prepare_active_monster_turn(turns, monster, definition, state, content, rng, selected_plan)
+		var active_turn := _prepare_active_monster_turn(turns, monster, definition, state, content, rng, selected_plan, events)
 		if _process_selected_monster_action(state, content, monster, definition, active_turn, rng, events, selected_plan) != MONSTER_ATTACK_COMPLETED:
 			return _failure if _failure != null else CombatFlowResult.from_combat(state.combat, events)
 		if _context.rounds().advance_turn_and_check_resolved(state, content, rng, events):
@@ -106,14 +110,25 @@ func _fail(code: StringName, message: String) -> int:
 	return MONSTER_ATTACK_FAILED
 
 
-func _prepare_active_monster_turn(turns: CombatTurnSequenceState, monster: MonsterState, definition: MonsterDefinition, state: GameState, content: RealmzContent, rng: RealmzRng, selected_plan: Dictionary) -> CombatTurnState:
+func _monster_turn_start_skips(state: GameState, content: RealmzContent, monster: MonsterState, rng: RealmzRng, events: Array[DomainEvent]) -> bool:
+	if _context.hooks == null or not _context.hooks.is_active(): return false
+	var hook_turn := _context.hooks.on_turn_start(state, content, &"monster", monster.id, state.combat.turns.round_number, rng, events)
+	if monster.current_health <= 0:
+		remove_defeated_position(state.combat, monster.id, true)
+		return true
+	if hook_turn.get("skipTurn", false) != true: return false
+	events.append(DomainEvent.new(&"combat_monster_action", {"actorId": monster.id, "action": "hook-skipped"}))
+	return true
+
+
+func _prepare_active_monster_turn(turns: CombatTurnSequenceState, monster: MonsterState, definition: MonsterDefinition, state: GameState, content: RealmzContent, rng: RealmzRng, selected_plan: Dictionary, events: Array[DomainEvent] = []) -> CombatTurnState:
 	var active_turn := turns.begin_active_turn()
 	if active_turn.movement_remaining < 0:
-		active_turn.movement_remaining = _monster_actions.movement_allowance(monster, definition)
+		active_turn.movement_remaining = _monster_actions.movement_allowance(monster, definition, content.status_effects)
 	if active_turn.target_id.is_empty() and active_turn.attack_index == 0:
 		active_turn.target_id = monster.target_id
 	if active_turn.action.is_empty():
-		selected_plan.merge(_ai_scoring.choose_monster_plan(state, content, monster, definition, rng))
+		selected_plan.merge(_ai_scoring.choose_monster_plan(state, content, monster, definition, rng, true, events))
 		if selected_plan.has("targetId"):
 			active_turn.target_id = String(selected_plan["targetId"])
 			monster.target_id = active_turn.target_id
@@ -174,8 +189,10 @@ func process_monster_cast(state: GameState, content: RealmzContent, monster: Mon
 	active_turn.monster_cast_attempt_count += 1
 	if state.monster_spellcasting_blocked or state.combat.actor_statuses.was_attacked(monster.id) or definition.magic_attack_count <= 0:
 		return MONSTER_ATTACK_FALLBACK
+	if ActorEffectiveState.has_monster_trait(monster, &"berserk", content.status_effects):
+		return MONSTER_ATTACK_FALLBACK
 	for condition: int in [ConditionRules.STUPID, ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS]:
-		if monster.conditions.is_active(condition):
+		if ActorEffectiveState.has_monster_condition(monster, condition, content.status_effects):
 			return MONSTER_ATTACK_FALLBACK
 	var did_cast := active_turn.spell_cast_count > 0
 	while active_turn.spell_cast_count < definition.magic_attack_count:
@@ -263,7 +280,9 @@ func _execute_monster_spell(state: GameState, content: RealmzContent, monster: M
 		var actor_field: RefCounted = _context.fields().queue_single_actor_field(state, monster.id, target_plan.target_ids[0], spell, cost_power, cast_level, rng)
 		if actor_field != null:
 			created_fields.append(actor_field)
+	var prev_magic_hooks := _context.magic.set_hook_context(RuleHookContext.active(state, content, _context.hooks, events))
 	var resolutions := _resolve_monster_spell(state, content, monster, definition, spell, cost_power, cast_level, target_plan, rng, created_fields)
+	_context.magic.set_hook_context(prev_magic_hooks)
 	if resolutions == null or not resolutions.cast:
 		if resolutions != null and not resolutions.error_code.is_empty():
 			_fail(resolutions.error_code, resolutions.error_message)
@@ -281,15 +300,15 @@ func _execute_monster_spell(state: GameState, content: RealmzContent, monster: M
 
 func _resolve_monster_spell(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, spell: SpellDefinition, power: int, cast_level: int, target_plan: MonsterSpellTargetPlan, rng: RealmzRng, created_fields: Array[RefCounted]) -> GroupSpellResolution:
 	if spell.target_type in [3, 4]:
-		return _context.magic.resolve_monster_group_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, true, true, _monster_polymorph_context(state, content), true)
+		return _context.magic.resolve_monster_group_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, true, true, _monster_polymorph_context(state, content), true, content.status_effects)
 	if spell.target_type in [9, 10, 12]:
-		return _context.magic.resolve_monster_group_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, false, true, _monster_polymorph_context(state, content))
+		return _context.magic.resolve_monster_group_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, false, true, _monster_polymorph_context(state, content), false, content.status_effects)
 	if spell.target_type == 0:
 		var callback: Callable = _context.fields().repeated_field_callback(state, spell, monster.id, target_plan.target_ids, power, cast_level, rng, created_fields)
-		return _context.magic.resolve_monster_repeated_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, callback)
+		return _context.magic.resolve_monster_repeated_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, callback, true, false, content.status_effects)
 	if spell.target_type == 6:
-		return _context.magic.resolve_monster_ray_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng)
-	return _context.magic.resolve_monster_targeted_spell(monster, definition, target_plan.selections[0], spell, power, cast_level, rng, _monster_polymorph_context(state, content))
+		return _context.magic.resolve_monster_ray_spell(monster, definition, target_plan.selections, spell, power, cast_level, rng, content.status_effects)
+	return _context.magic.resolve_monster_targeted_spell(monster, definition, target_plan.selections[0], spell, power, cast_level, rng, _monster_polymorph_context(state, content), content.status_effects)
 
 
 static func _monster_polymorph_context(state: GameState, content: RealmzContent) -> MonsterPolymorphContext:
@@ -409,7 +428,7 @@ func process_monster_advance(state: GameState, content: RealmzContent, monster: 
 		events.append(DomainEvent.new(&"combat_monster_action_unavailable", {"actorId": monster.id, "action": "advance", "reason": "missing-battle-terrain"}))
 		active_turn.movement_remaining = 0
 		return MONSTER_ATTACK_COMPLETED
-	if pursuit != null and not _context.reactions().guarding_hostiles(state, monster.id).is_empty(): pursuit = null
+	if pursuit != null and not _context.reactions().guarding_hostiles(state, monster.id, Vector2i(-1, -1), content.status_effects).is_empty(): pursuit = null
 	var contact_result := _begin_monster_contact(state, content, monster, rng, events)
 	if contact_result == REACTION_WAITING:
 		return MONSTER_ATTACK_WAITING
@@ -419,7 +438,7 @@ func process_monster_advance(state: GameState, content: RealmzContent, monster: 
 		return MONSTER_ATTACK_COMPLETED
 	var operation_guard := 512
 	var visited_anchors: Array[Vector2i] = [combat.battlefield.actors.actor_position(monster.id)]
-	while operation_guard > 0 and (active_turn.movement_remaining > 0 or active_turn.attack_index < _monster_actions.attack_limit(monster, definition)):
+	while operation_guard > 0 and (active_turn.movement_remaining > 0 or active_turn.attack_index < _monster_actions.attack_limit(monster, definition, content.status_effects)):
 		var adjacent_attack_result := _process_adjacent_monster_attacks(state, content, monster, definition, active_turn, rng, events)
 		if adjacent_attack_result != MONSTER_ATTACK_FALLBACK:
 			return adjacent_attack_result
@@ -430,7 +449,7 @@ func process_monster_advance(state: GameState, content: RealmzContent, monster: 
 			events.append(DomainEvent.new(&"combat_monster_action_unavailable", {"actorId": monster.id, "action": "advance", "reason": "no-opposed-target"}))
 			return MONSTER_ATTACK_COMPLETED
 		var origin := combat.battlefield.actors.actor_position(monster.id)
-		var probe := pursuit.initial_step(combat.battlefield, monster.id, active_turn.target_id, active_turn.movement_remaining, active_turn.attack_index < _monster_actions.attack_limit(monster, definition), visited_anchors) if pursuit != null else null
+		var probe := pursuit.initial_step(combat.battlefield, monster.id, active_turn.target_id, active_turn.movement_remaining, active_turn.attack_index < _monster_actions.attack_limit(monster, definition, content.status_effects), visited_anchors) if pursuit != null else null
 		pursuit = null
 		if probe == null: probe = _probe_monster_advance_step(state, content, monster, definition, terrain_set, active_turn, visited_anchors)
 		if not probe.allowed:
@@ -464,7 +483,7 @@ func process_monster_advance(state: GameState, content: RealmzContent, monster: 
 
 
 func _process_adjacent_monster_attacks(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, active_turn: CombatTurnState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
-	if _monster_actions.attack_limit(monster, definition) <= 0:
+	if _monster_actions.attack_limit(monster, definition, content.status_effects) <= 0:
 		return MONSTER_ATTACK_FALLBACK
 	var adjacent_ids := hostile_adjacent_ids(state, monster.id)
 	if adjacent_ids.is_empty():
@@ -472,7 +491,9 @@ func _process_adjacent_monster_attacks(state: GameState, content: RealmzContent,
 	if (active_turn.attack_index == 0 and not active_turn.physical_action_committed) or not adjacent_ids.has(active_turn.target_id):
 		active_turn.target_id = _monster_actions.select_adjacent_target(state, monster, rng)
 		monster.target_id = active_turn.target_id
-	while active_turn.attack_index < _monster_actions.attack_limit(monster, definition):
+	while active_turn.attack_index < _monster_actions.attack_limit(monster, definition, content.status_effects):
+		if monster.current_health <= 0:
+			return MONSTER_ATTACK_COMPLETED
 		var attack_result := resolve_monster_attack_row(state, content, monster, definition, active_turn.attack_index, active_turn, rng, events)
 		if attack_result != MONSTER_ATTACK_COMPLETED:
 			return attack_result
@@ -482,7 +503,7 @@ func _process_adjacent_monster_attacks(state: GameState, content: RealmzContent,
 func _begin_monster_contact(state: GameState, content: RealmzContent, monster: MonsterState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
 	var origin := state.combat.battlefield.actors.actor_position(monster.id)
 	state.combat.pending_reaction = CombatReactionState.new(CombatReactionState.MONSTER_CONTACT, monster.id, origin, origin, 0)
-	state.combat.pending_reaction.set_phase(CombatReactionState.GUARD_AFTER, _context.reactions().guarding_hostiles(state, monster.id))
+	state.combat.pending_reaction.set_phase(CombatReactionState.GUARD_AFTER, _context.reactions().guarding_hostiles(state, monster.id, Vector2i(-1, -1), content.status_effects))
 	return _context.reactions().continue_pending_reaction(state, content, rng, events)
 
 
@@ -507,9 +528,9 @@ func _probe_monster_advance_step(state: GameState, content: RealmzContent, monst
 	var pursuit_goals := CombatPursuitGoals.new(_context)
 	var profiles := pursuit_goals.monster_profiles(state, content, monster, definition)
 	var anchors := pursuit_goals.firing_anchors(state, content, monster.id, active_turn.target_id, profiles)
-	if active_turn.attack_index < _monster_actions.attack_limit(monster, definition) and anchors.has(state.combat.battlefield.actors.actor_position(monster.id)):
+	if active_turn.attack_index < _monster_actions.attack_limit(monster, definition, content.status_effects) and anchors.has(state.combat.battlefield.actors.actor_position(monster.id)):
 		anchors.clear()
-	return _context.battlefield.probe_path_step_toward_actors(state.combat.battlefield, terrain_set, monster.id, route_targets, active_turn.movement_remaining, [], visited_anchors, anchors, active_turn.attack_index < _monster_actions.attack_limit(monster, definition))
+	return _context.battlefield.probe_path_step_toward_actors(state.combat.battlefield, terrain_set, monster.id, route_targets, active_turn.movement_remaining, [], visited_anchors, anchors, active_turn.attack_index < _monster_actions.attack_limit(monster, definition, content.status_effects))
 
 
 func process_monster_projectile(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, active_turn: CombatTurnState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
@@ -544,7 +565,7 @@ func process_monster_retreat(state: GameState, content: RealmzContent, monster: 
 			return MONSTER_ATTACK_COMPLETED
 		combat.pending_reaction = CombatReactionState.new(CombatReactionState.MONSTER_RETREAT, monster.id, origin, probe.destination, probe.movement_cost)
 		combat.pending_reaction.set_origin_hostiles(hostile_adjacent_ids(state, monster.id))
-		combat.pending_reaction.set_phase(CombatReactionState.WITHDRAWAL, _context.reactions().withdrawal_hostiles(state, combat.pending_reaction))
+		combat.pending_reaction.set_phase(CombatReactionState.WITHDRAWAL, _context.reactions().withdrawal_hostiles(state, combat.pending_reaction, content.status_effects))
 		var reaction_result := _context.reactions().continue_pending_reaction(state, content, rng, events)
 		if reaction_result == REACTION_WAITING:
 			return MONSTER_ATTACK_WAITING
@@ -570,7 +591,7 @@ func resolve_monster_attack_row(state: GameState, content: RealmzContent, monste
 		active_turn.target_id = _monster_actions.select_adjacent_target(state, monster, rng)
 		monster.target_id = active_turn.target_id
 	if active_turn.target_id.is_empty():
-		active_turn.attack_index = _monster_actions.attack_limit(monster, definition)
+		active_turn.attack_index = _monster_actions.attack_limit(monster, definition, content.status_effects)
 		return MONSTER_ATTACK_COMPLETED
 	active_turn.attack_index += 1
 	active_turn.physical_action_committed = true
@@ -589,14 +610,14 @@ func resolve_monster_attack_row(state: GameState, content: RealmzContent, monste
 func _resolve_attack_against_character(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, attack_index: int, active_turn: CombatTurnState, target: CharacterState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
 	var race := content.characters.race_by_id(target.race_id)
 	var caste := content.characters.caste_by_id(target.caste_id)
-	var equipment := _context.equipment.combat_equipment(target, content.items.definitions())
-	var defender_luck := equipment.effective_luck if equipment.valid else target.luck
+	var equipment := _context.equipment.combat_equipment(target, content.items.definitions(), content.status_effects)
+	var defender_luck := equipment.effective_luck if equipment.valid else ActorEffectiveState.character_stat(target, &"luck", content.status_effects)
 	var weapon := content.items.item_by_id(monster.weapon_id) if not monster.weapon_id.is_empty() else null
-	var defender_armor := equipment.effective_armor if equipment.valid else target.armor
+	var defender_armor := equipment.effective_armor if equipment.valid else ActorEffectiveState.character_stat(target, &"armor", content.status_effects)
 	var charm_bonus := 50 if state.party.conditions.is_active(ConditionRules.PARTY_CHARM_RESISTANCE) else 0
 	var attack_context := MonsterAttackContext.new(weapon, state.clock.day(), false, defender_luck, state.party.conditions.is_active(ConditionRules.PARTY_DRAGON_HIDE), defender_armor)
 	state.combat.classic_blank_rounds = 0
-	var resolution := _context.combat.resolve_monster_attack(monster, definition, attack_index, target, race, caste, rng, charm_bonus, attack_context, true)
+	var resolution := _context.combat.resolve_monster_attack(monster, definition, attack_index, target, race, caste, rng, charm_bonus, attack_context, true, content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		state.combat.actor_statuses.mark_attacked(target.id)
 	if resolution.fumbled:
@@ -629,7 +650,7 @@ func _resolve_attack_against_monster(state: GameState, content: RealmzContent, m
 	var weapon := content.items.item_by_id(monster.weapon_id) if not monster.weapon_id.is_empty() else null
 	var attack_context := MonsterAttackContext.new(weapon, state.clock.day())
 	state.combat.classic_blank_rounds = 0
-	var resolution := _context.combat.resolve_monster_attack_monster(monster, definition, attack_index, target, target_definition, rng, attack_context, true)
+	var resolution := _context.combat.resolve_monster_attack_monster(monster, definition, attack_index, target, target_definition, rng, attack_context, true, content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		state.combat.actor_statuses.mark_attacked(target.id)
 	if resolution.fumbled:

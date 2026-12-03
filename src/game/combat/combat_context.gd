@@ -12,6 +12,8 @@ var magic: MagicRules
 var monsters: MonsterRules
 var battlefield: BattlefieldRules
 var spell_areas: SpellAreaRules
+var hooks: RuleHookPort
+var status_effects: StatusEffectRules
 var processing_auto: bool = false
 var _rounds: WeakRef
 var _actions: WeakRef
@@ -33,6 +35,8 @@ func _init(rules: RealmzRules) -> void:
 	monsters = rules.monsters
 	battlefield = rules.battlefield
 	spell_areas = rules.spell_areas
+	hooks = rules.hooks
+	status_effects = rules.status_effects
 
 
 func bind_collaborators(

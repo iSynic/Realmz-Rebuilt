@@ -18,6 +18,11 @@ var items: ItemCatalog
 var magic: SpellCatalog
 var combat: CombatCatalog
 var economy: EconomyContentCatalog
+var status_effects: Dictionary = {}
+var has_status_effects_capability: bool = false
+var has_rule_hooks_capability: bool = false
+var has_companions_capability: bool = false
+var has_safe_exploration_capability: bool = false
 var media_assets: Array[MediaAsset] = []
 var compatibility_warnings: Array[ScenarioCompatibilityWarning] = []
 var requires_deferred_references: bool = false

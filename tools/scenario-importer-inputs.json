@@ -14,15 +14,24 @@
     "sha256": "6662740906af80e216daf60cf68a9dd88a40282264b2fe79237c41203913c622"
   },
   "sourceUpdate": {
-    "file": "providence-converter-complete-records-v7.bundle",
-    "sha256": "6452f1597a19f97415983649af857e69fe0a9de0318f5b2a6ddbb7052a58ba83",
+    "file": "providence-converter-monster-teams-v9.bundle",
+    "sha256": "d39c94c4c4710589d128e9431f1b4352e0f26c422b8b20f390c72f0098f3b672",
     "baseCommit": "9281bf692dadf24863808d2474984c3e4357db33",
-    "commit": "49aec55e045cad2bd15b94489727fcf74f96d77a",
-    "tree": "5b244d9a4a8e30371360d02cfa69f14606e5489d",
+    "commit": "79d2049b9e98b3500c60c9a2bb9b1f4148ea0d51",
+    "tree": "376c450b1ce893d24b3788d5907226ac38e6729b",
     "schemaSha256": "b6af98b0541dd1bb34e06ca6644c6eb4e898d6da93ceffd4b182ef65339c6750",
-    "cargoLockSha256": "6284fae1e7efc5d31b0a872730ee022472d8b8e939491e1b6d02df35a780b104"
+    "cargoLockSha256": "eba5f879874c80b1de53a34c4db7fc54f483020ba806d0d171bcfb4914806b8d"
   },
   "retainedSourceUpdates": [
+    {
+      "file": "providence-converter-complete-records-v7.bundle",
+      "sha256": "6452f1597a19f97415983649af857e69fe0a9de0318f5b2a6ddbb7052a58ba83",
+      "baseCommit": "9281bf692dadf24863808d2474984c3e4357db33",
+      "commit": "49aec55e045cad2bd15b94489727fcf74f96d77a",
+      "tree": "5b244d9a4a8e30371360d02cfa69f14606e5489d",
+      "schemaSha256": "b6af98b0541dd1bb34e06ca6644c6eb4e898d6da93ceffd4b182ef65339c6750",
+      "cargoLockSha256": "6284fae1e7efc5d31b0a872730ee022472d8b8e939491e1b6d02df35a780b104"
+    },
     {
       "file": "providence-converter-map-markers-v6.bundle",
       "sha256": "02632f29e220d8d994feb764f68ec962bbe4c80a6a22ee6dfda3f7c763acbe2a",

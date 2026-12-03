@@ -67,6 +67,10 @@ func boat() -> BoatContinuationBody:
 	return body as BoatContinuationBody
 
 
+func safe_hook() -> SafeHookContinuationBody:
+	return body as SafeHookContinuationBody
+
+
 func copy() -> SessionContinuation:
 	if is_empty():
 		return SessionContinuation.new()

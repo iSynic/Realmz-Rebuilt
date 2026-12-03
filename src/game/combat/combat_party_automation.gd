@@ -42,7 +42,7 @@ func _run_auto_turn_unchecked(state: GameState, content: RealmzContent, actor_id
 	# Action scoring must see this activation's authoritative movement and attack
 	# allowances. CharacterState retains the spent values from its prior turn
 	# until the active-turn record is prepared.
-	_context.actions().prepare_character_turn(state.combat, actor)
+	_context.actions().prepare_character_turn(state.combat, actor, content.status_effects)
 	var events: Array[DomainEvent] = [DomainEvent.new(&"combat_auto_started", {"actorId": actor.id, "persistent": state.combat_auto_enabled(actor.id), "source": "classic"})]
 	var visited_anchors: Array[Vector2i] = [state.combat.battlefield.actors.actor_position(actor.id)]
 	var starting_round := state.combat.turns.round_number
@@ -115,7 +115,7 @@ func _run_persistent_auto_unchecked(state: GameState, content: RealmzContent, rn
 	var actor_id := state.combat.turns.active_actor_id()
 	var actor := state.party.character_by_id(actor_id)
 	# Castle combat.c:517 never runs persistent Auto for a frightened character.
-	if actor == null or actor.traitor or actor.conditions.is_active(ConditionRules.RUNS_AWAY) or CombatActivationConditions.automates(state.combat, actor) or CombatActivationConditions.awaits_flee_question(state.combat, actor_id) or not state.combat_auto_enabled(actor_id):
+	if actor == null or actor.traitor or ActorEffectiveState.has_character_condition(actor, ConditionRules.RUNS_AWAY, content.status_effects) or CombatActivationConditions.automates(state.combat, actor, content.status_effects) or CombatActivationConditions.awaits_flee_question(state.combat, actor_id) or not state.combat_auto_enabled(actor_id):
 		return CombatFlowResult.from_combat(state.combat, [])
 	return _run_auto_turn_unchecked(state, content, actor_id, rng)
 
@@ -138,7 +138,7 @@ func _commit_or_rollback(state: GameState, rng: RealmzRng, state_checkpoint: Dic
 
 
 func auto_move_toward_target(state: GameState, content: RealmzContent, actor: CharacterState, rng: RealmzRng, visited_anchors: Array[Vector2i] = []) -> CombatFlowResult:
-	_context.actions().prepare_character_turn(state.combat, actor)
+	_context.actions().prepare_character_turn(state.combat, actor, content.status_effects)
 	var plan := plan_pursuit_step(state, content, actor, visited_anchors)
 	if plan.is_empty():
 		return CombatFlowResult.failed(&"combat_auto_blocked", "No legal pursuit route reaches an opposed combatant.")

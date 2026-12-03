@@ -5,15 +5,25 @@ extends RefCounted
 
 
 const SUPPORTED_SAFE_CAPABILITIES: Array[String] = [
-	"core.combat.start",
-	"core.economy.grant-treasure",
-	"core.economy.take-gold",
-	"core.inventory.grant-item",
-	"core.presentation.choice",
-	"core.presentation.text",
-	"core.state.read",
-	"core.state.write",
-	"core.time.advance",
+	"core.combat.start", "core.economy.grant-treasure", "core.economy.take-gold",
+	"core.inventory.grant-item", "core.presentation.choice", "core.presentation.text",
+	"core.state.read", "core.state.write", "core.time.advance",
+	"core.trigger.keep", "core.trigger.disable", "core.world.push-back", "core.world.teleport", "core.world.set-tile",
+	"core.presentation.acknowledge", "core.presentation.sound", "core.presentation.picture",
+	"core.party.pick-character", "core.input.ask-number", "core.party.members",
+	"core.character.add-condition", "core.character.clear-condition",
+	"core.inventory.has-item", "core.inventory.take-item",
+	"core.rng.roll", "core.character.check-stat", "core.character.check-skill",
+	"core.quest.read", "core.quest.write", "core.service.open-shop", "core.service.open-temple",
+	"core.actor.name", "core.actor.stat", "core.actor.hp", "core.actor.max-hp",
+	"core.actor.damage", "core.actor.heal", "core.actor.teach-spell",
+	"core.effect.apply", "core.effect.remove", "core.effect.dispel-tag",
+	"core.effect.has", "core.effect.expire", "core.effect.read-payload", "core.effect.write-payload",
+	"core.ui.pick-list",
+	"core.companion.list", "core.companion.recruit", "core.companion.release",
+	"core.companion.summon", "core.companion.dismiss", "core.companion.is-active",
+	"core.companion.hp", "core.companion.heal", "core.companion.grant-xp", "core.companion.transform",
+	"core.ui.pick-companion",
 ]
 
 var _content: RealmzContent
@@ -38,6 +48,8 @@ var _classic_execution: ClassicExecutionState
 var _classic_source: ScenarioClassicExecutionState
 var native_action_points: ClassicActionPointOperations
 var macros: ScenarioMacroLifecycle
+var _phase3: ScenarioPhase3Capabilities
+var _exploration: ScenarioExplorationCapabilities
 
 
 func _init(content: RealmzContent, game_state: GameState, rng: RealmzRng, action_state: ScenarioActionState, rules: RealmzRules = null, native_execution: ClassicExecutionState = null) -> void:
@@ -60,6 +72,8 @@ func _init(content: RealmzContent, game_state: GameState, rng: RealmzRng, action
 	_time_operations = ClassicTimeOperations.new(_content, _game_state, _rng, _rules)
 	encounters = ClassicEncounterOpcodeHandler.new(_content, _game_state)
 	_thief_operations = ClassicThiefEncounterOperations.new(_content, _game_state, _rng, _rules, encounters)
+	_phase3 = ScenarioPhase3Capabilities.new(_content, _game_state, _rng, _rules)
+	_exploration = ScenarioExplorationCapabilities.new(_content, _game_state, _rng, _rules, _classic_execution, _service_operations, _phase3)
 	_classic_handlers = ClassicOpcodeHandlerRegistry.new()
 	for handler: ClassicOpcodeHandler in [_control_flow_operations, _character_operations, _inventory_operations, _service_operations, _combat_operations, _battle_reward_operations, _presentation_operations, _world_time_operations, _time_operations, encounters]:
 		if not _classic_handlers.register(handler):
@@ -98,6 +112,7 @@ func bind_execution(shared: ScenarioClassicExecutionState, invocation: ScenarioC
 	_thief_operations.native_state = shared
 	encounters.native_state = shared
 	encounters.native_invocation = invocation
+	_exploration.native_invocation = invocation
 
 
 func execute_classic(action: ClassicActionDefinition, request_id: String, context: ScenarioExecutionContext = null) -> ScenarioRuntimeOperationResult:
@@ -127,6 +142,8 @@ func resolve_program_id(program_id: String) -> String:
 
 
 func execute_safe(capability: String, arguments: Dictionary, request_id: String) -> ScenarioRuntimeOperationResult:
+	if _exploration.handles(capability): return _exploration.execute(capability, arguments, request_id)
+	if _phase3.handles(capability): return _phase3.execute(capability, arguments, request_id)
 	match capability:
 		"core.time.advance":
 			var minutes: int = arguments["minutes"] if _whole_number(arguments.get("minutes")) else -1
@@ -173,7 +190,7 @@ func execute_safe(capability: String, arguments: Dictionary, request_id: String)
 			var state_identity := _state_identity(arguments)
 			if state_identity.is_empty():
 				return ScenarioRuntimeOperationResult.failed(&"invalid_action_arguments", "State Read requires a valid scope and name or numeric ID.")
-			return ScenarioRuntimeOperationResult.completed(_action_state.read(state_identity[0], state_identity[1], state_identity[2], arguments.get("default")))
+			return ScenarioRuntimeOperationResult.completed(read_action_state(state_identity[0], state_identity[1], state_identity[2], arguments.get("default")))
 		"core.state.write":
 			var state_identity := _state_identity(arguments)
 			if state_identity.is_empty() or not arguments.has("value"):
@@ -212,7 +229,13 @@ func resume_safe(continuation: ScenarioRuntimeContinuation, response: Interactio
 			if response.kind != &"scenario_choice" or choice == null or choice.index < 0 or choice.index >= option_count:
 				return ScenarioRuntimeOperationResult.rejected(&"invalid_interaction_response", "Scenario choice response must identify an available option.")
 			return ScenarioRuntimeOperationResult.completed(choice.index)
-		ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE, ScenarioRuntimeContinuation.CLASSIC_REWARD:
+		ScenarioRuntimeContinuation.SAFE_ACKNOWLEDGE, ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK, ScenarioRuntimeContinuation.SAFE_NUMBER_INPUT:
+			return _exploration.resume(continuation, response)
+		ScenarioRuntimeContinuation.SAFE_COMPANION_PICK:
+			return _phase3.resume_companion_pick(continuation, response)
+		ScenarioRuntimeContinuation.CLASSIC_SHOP, ScenarioRuntimeContinuation.CLASSIC_TEMPLE, ScenarioRuntimeContinuation.CLASSIC_TEMPLE_EXIT:
+			return _service_operations.resume(continuation, response, request_id if not request_id.is_empty() else String(response.request_id))
+		ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE, ScenarioRuntimeContinuation.SAFE_COMBAT_HOOK, ScenarioRuntimeContinuation.CLASSIC_REWARD:
 			return _battle_reward_operations.resume(continuation, response, request_id if not request_id.is_empty() else String(response.request_id))
 		_:
 			return ScenarioRuntimeOperationResult.failed(&"unknown_interaction_continuation", "Scenario Action interaction continuation is unavailable.")
@@ -222,12 +245,23 @@ func request_classic_encounter(kind: StringName, encounter_id: int, request_id: 
 	return encounters.request_encounter(kind, encounter_id, false, request_id, context, false, load_record)
 
 
-func write_action_state(state_scope: String, owner_id: String, name: String, value: Variant) -> bool:
-	return _action_state.write(state_scope, owner_id, name, value)
+func write_action_state(state_scope: String, owner_id: String, name: String, value: Variant, fallback_owner_id: String = "") -> bool:
+	var scenario := _content.scenario if _content != null else null
+	var map_id := _game_state.party.map_id if _game_state != null and _game_state.party != null else ""
+	var resolved_owner := ScenarioStateVariableDefinition.resolve_owner(scenario, state_scope, owner_id, name, fallback_owner_id, map_id)
+	return _action_state.write(state_scope, resolved_owner, name, value)
 
 
-func read_action_state(state_scope: String, owner_id: String, name: String, default_value: Variant = null) -> Variant:
-	return _action_state.read(state_scope, owner_id, name, default_value)
+func read_action_state(state_scope: String, owner_id: String, name: String, default_value: Variant = null, fallback_owner_id: String = "") -> Variant:
+	var scenario := _content.scenario if _content != null else null
+	var map_id := _game_state.party.map_id if _game_state != null and _game_state.party != null else ""
+	var resolved_owner := ScenarioStateVariableDefinition.resolve_owner(scenario, state_scope, owner_id, name, fallback_owner_id, map_id)
+	var fallback: Variant = default_value
+	if fallback == null and scenario != null:
+		var declared := scenario.state_definition(state_scope, name)
+		if declared != null:
+			fallback = declared.duplicate_default()
+	return _action_state.read(state_scope, resolved_owner, name, fallback)
 
 
 func request_available_shop(request_id: String) -> ScenarioRuntimeOperationResult:
@@ -313,7 +347,7 @@ func resume_classic(continuation: ScenarioRuntimeContinuation, response: Interac
 			if _content.world.player_map_by_id(player_map_id) == null or not _game_state.world.exploration.has_map(player_map_id):
 				return ScenarioRuntimeOperationResult.failed(&"invalid_vm_continuation", "Classic player-map continuation references unavailable acquired content.")
 			return ScenarioRuntimeOperationResult.completed(true)
-		ScenarioRuntimeContinuation.CLASSIC_BATTLE_PRELUDE, ScenarioRuntimeContinuation.CLASSIC_COMBAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.CLASSIC_COMBAT_RETREAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_AGE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_ALLY, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FUMBLE, ScenarioRuntimeContinuation.CLASSIC_REWARD:
+		ScenarioRuntimeContinuation.CLASSIC_BATTLE_PRELUDE, ScenarioRuntimeContinuation.CLASSIC_COMBAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.CLASSIC_COMBAT_RETREAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_AGE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_ALLY, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FUMBLE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_HOOK, ScenarioRuntimeContinuation.CLASSIC_REWARD:
 			return _battle_reward_operations.resume(continuation, response, request_id)
 		ScenarioRuntimeContinuation.CLASSIC_CHARACTER_SELECTION:
 			return _resume_character_selection(continuation, response)
@@ -555,7 +589,7 @@ func _resume_character_ability(continuation: ScenarioRuntimeContinuation, respon
 	if attribute_check and check_index not in [0, 1, 2, 3, 4, 6]:
 		var inert_event := DomainEvent.new(&"character_ability_checked", {"characterId": character.id, "checkIndex": check_index, "attribute": true, "modifier": modifier, "roll": roll, "branch": "none", "sourceDefined": false})
 		return ScenarioRuntimeOperationResult.completed(character.id, [inert_event])
-	var check_value := _character_attribute(character, check_index) if attribute_check else character.ability_value(check_index)
+	var check_value := _character_attribute(character, check_index, _content.status_effects) if attribute_check else character.ability_value(check_index)
 	var passed := roll - modifier < check_value if attribute_check else roll <= check_value + modifier
 	var target_id := int(values[3] if passed else values[4])
 	var event := DomainEvent.new(&"character_ability_checked", {"characterId": character.id, "checkIndex": check_index, "attribute": attribute_check, "value": check_value, "modifier": modifier, "roll": roll, "passed": passed})
@@ -589,7 +623,7 @@ func _character_owns_classic_item(character_id: String, instance_id: String, cla
 func _character_knows_classic_spell(character_id: String, classic_spell_id: int) -> bool:
 	var character := _game_state.party.character_by_id(character_id)
 	var definition := _content.magic.spell_by_classic_id(absi(classic_spell_id))
-	return character != null and character.current_health > 0 and definition != null and character.known_spells().has(definition.id)
+	return character != null and character.current_health > 0 and definition != null and ActorEffectiveState.character_known_spells(character, _content.magic, _content.status_effects).has(definition.id)
 
 
 func _branch_xap(target_id: int, gosub: bool) -> ScenarioRuntimeOperationResult:
@@ -598,14 +632,14 @@ func _branch_xap(target_id: int, gosub: bool) -> ScenarioRuntimeOperationResult:
 	return ScenarioRuntimeOperationResult.completed(true, [], ScenarioVmDirective.branch_xap(target_id, gosub))
 
 
-static func _character_attribute(character: CharacterState, index: int) -> int:
+static func _character_attribute(character: CharacterState, index: int, definitions: Dictionary = {}) -> int:
 	match index:
-		0: return character.brawn
-		1: return character.knowledge
-		2: return character.judgment
-		3: return character.agility
-		4: return character.vitality
-		5, 6: return character.luck
+		0: return ActorEffectiveState.character_stat(character, &"brawn", definitions)
+		1: return ActorEffectiveState.character_stat(character, &"knowledge", definitions)
+		2: return ActorEffectiveState.character_stat(character, &"judgment", definitions)
+		3: return ActorEffectiveState.character_stat(character, &"agility", definitions)
+		4: return ActorEffectiveState.character_stat(character, &"vitality", definitions)
+		5, 6: return ActorEffectiveState.character_stat(character, &"luck", definitions)
 	return 0
 static func _whole_number(value: Variant) -> bool:
 	if value is int:

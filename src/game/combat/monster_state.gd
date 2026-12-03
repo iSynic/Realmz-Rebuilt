@@ -25,11 +25,13 @@ var traitor: bool:
 	get: return _classic_traitor != 0
 	set(value): _classic_traitor = 1 if value else 0
 var summoned: bool = false
+var companion_id: String = ""
 var icon_id: int = 0
 var surrender_percent: int = 0
 var weapon_id: String = ""
 var target_id: String = ""
 var conditions: ConditionSet
+var active_effects: Array[ActiveStatusEffect] = []
 var _saves: Array[int] = []
 var _saves_initialized: bool = false
 var _loot_item_ids: Array[String] = []
@@ -153,7 +155,20 @@ func to_data() -> Dictionary:
 		result["classicRouteId"] = classic_route_id
 	if _classic_traitor not in [0, 1]:
 		result["classicTraitor"] = _classic_traitor
+	if not active_effects.is_empty():
+		result["activeEffects"] = ActiveStatusEffect.encode_list(active_effects)
+	if not companion_id.is_empty():
+		result["companionId"] = companion_id
 	return result
+
+
+func copy() -> MonsterState:
+	var cloned := MonsterState.from_data(to_data())
+	if cloned == null:
+		return null
+	for index: int in mini(active_effects.size(), cloned.active_effects.size()):
+		cloned.active_effects[index].definition = active_effects[index].definition
+	return cloned
 
 
 static func from_data(data: Variant) -> MonsterState:
@@ -284,6 +299,19 @@ static func _restore_target_and_saves(result: MonsterState, data: Dictionary) ->
 			var save := _integer(saves_data[index])
 			if save == -100_000 or not result.set_save_value(index, save):
 				return false
+	if data.has("activeEffects"):
+		var decoded_effects: Variant = ActiveStatusEffect.decode_list(data["activeEffects"])
+		if decoded_effects == null:
+			return false
+		var decoded_arr: Array = decoded_effects
+		result.active_effects.assign(decoded_arr)
+	if data.has("companionId"):
+		if not data["companionId"] is String:
+			return false
+		var comp_id: String = data["companionId"]
+		if comp_id.is_empty() or comp_id.length() > 128:
+			return false
+		result.companion_id = comp_id
 	return true
 
 

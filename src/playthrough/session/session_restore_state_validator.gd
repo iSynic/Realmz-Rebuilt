@@ -72,7 +72,7 @@ static func combat_staged_item_is_valid(content: RealmzContent, state: GameState
 	var spell := content.magic.spell_by_classic_id(absi(item.special_2)) if item != null else null
 	if item == null or spell == null or absi(item.special_1) != 8:
 		return false
-	var equipment := rules.equipment.combat_equipment(character, content.items.definitions())
+	var equipment := rules.equipment.combat_equipment(character, content.items.definitions(), content.status_effects)
 	if equipment.valid:
 		var projectile_instance_id := equipment.missile_weapon_instance_id
 		if equipment.missile_ammunition != null and equipment.missile_ammunition.special_2 > 1100:
@@ -224,4 +224,95 @@ static func acquired_player_maps_are_valid(content: RealmzContent, state: GameSt
 			if content.classic_records == null or not player_map_id.begins_with("classic.player-map."): return false
 			var native_id := player_map_id.trim_prefix("classic.player-map.")
 			if not native_id.is_valid_int() or int(native_id) not in range(20) or str(int(native_id)) != native_id: return false
+	return true
+
+
+static func active_effects_are_valid(content: RealmzContent, state: GameState) -> bool:
+	if content == null or state == null:
+		return false
+	var seen_owners: Dictionary = {}
+	for character: CharacterState in state.party.characters():
+		if not _bind_actor_effects(content, "char:" + character.id, character.active_effects, seen_owners):
+			return false
+	if state.character_draft != null and state.character_draft.generated_character != null:
+		var draft := state.character_draft.generated_character
+		if not _bind_actor_effects(content, "draft:" + draft.id, draft.active_effects, seen_owners):
+			return false
+	for ally: MonsterState in state.party.allies():
+		if not _bind_actor_effects(content, "mon:" + ally.id, ally.active_effects, seen_owners):
+			return false
+	for companion: CompanionRecord in state.party.reserve_companions:
+		if companion != null and companion.monster_state != null and not _bind_actor_effects(content, "comp:" + companion.companion_id, companion.monster_state.active_effects, seen_owners):
+			return false
+	if state.combat != null:
+		for monster: MonsterState in state.combat.roster.monsters():
+			var owner_key := ("comp:" + monster.companion_id) if not monster.companion_id.is_empty() else ("mon:" + monster.id)
+			if not _bind_actor_effects(content, owner_key, monster.active_effects, seen_owners):
+				return false
+	return true
+
+
+static func companions_are_valid(content: RealmzContent, state: GameState) -> bool:
+	if content == null or state == null:
+		return false
+	for ally: MonsterState in state.party.allies():
+		if not ally.companion_id.is_empty():
+			return false
+	var companions := state.party.reserve_companions
+	if not companions.is_empty() and not content.has_companions_capability:
+		return false
+	if companions.size() > CompanionRecord.MAX_COMPANIONS:
+		return false
+	for companion: CompanionRecord in companions:
+		if not _companion_record_is_valid(content, state, companion):
+			return false
+	if state.combat == null:
+		return true
+	for monster: MonsterState in state.combat.roster.monsters():
+		if monster.companion_id.is_empty():
+			continue
+		if not content.has_companions_capability:
+			return false
+		var linked := state.party.companion_by_id(monster.companion_id)
+		if linked == null or not linked.active_on_battlefield or linked.battlefield_instance_id != monster.id:
+			return false
+	return true
+
+
+static func _companion_record_is_valid(content: RealmzContent, state: GameState, companion: CompanionRecord) -> bool:
+	if companion == null or companion.monster_state == null or companion.monster_state.companion_id != companion.companion_id:
+		return false
+	if content.combat.monster_by_id(companion.monster_state.definition_id) == null:
+		return false
+	for item_id: String in companion.monster_state.loot_item_ids():
+		if not item_id.is_empty() and content.items.item_by_id(item_id) == null:
+			return false
+	if not companion.active_on_battlefield:
+		return companion.battlefield_instance_id.is_empty()
+	if companion.fainted or state.combat == null or state.combat.completed:
+		return false
+	var live := state.combat.roster.monster_by_id(companion.battlefield_instance_id)
+	return live != null and live.companion_id == companion.companion_id
+
+
+static func _bind_actor_effects(content: RealmzContent, owner_key: String, effects: Array[ActiveStatusEffect], seen_owners: Dictionary) -> bool:
+	if effects.is_empty():
+		return true
+	if not content.has_status_effects_capability or effects.size() > ActiveStatusEffect.MAX_ACTIVE_EFFECTS:
+		return false
+	var local_ids: Dictionary = {}
+	for effect: ActiveStatusEffect in effects:
+		if effect == null or effect.instance_id.is_empty() or local_ids.has(effect.instance_id):
+			return false
+		if seen_owners.has(effect.instance_id) and seen_owners[effect.instance_id] != owner_key:
+			return false
+		local_ids[effect.instance_id] = true
+		seen_owners[effect.instance_id] = owner_key
+		var def_value: Variant = content.status_effects.get(effect.definition_id, null)
+		if not (def_value is StatusEffectDefinition):
+			return false
+		var definition: StatusEffectDefinition = def_value
+		if effect.duration_unit != definition.duration_unit or effect.stacks > definition.max_stacks or not ActiveStatusEffect.payload_is_valid(effect.payload):
+			return false
+		effect.definition = definition
 	return true

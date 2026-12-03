@@ -16,6 +16,12 @@ var program_id: String
 var macro_vm: ScenarioVmSnapshot
 var combatant_id: String
 var reset_traitor_on_complete: bool = true
+## The combat response that started a hooked action, and each answer its script has received.
+var hook_action: InteractionResponse.CombatBody
+var hook_answers: Array[InteractionResponse] = []
+
+const HOOK_ACTIONS: Array[StringName] = [&"cast_spell", &"use_item", &"use_scenario_item"]
+const MAX_HOOK_ANSWERS: int = 16
 
 
 func wire_payload() -> Dictionary:
@@ -31,6 +37,12 @@ func wire_payload() -> Dictionary:
 		data["updates"] = serialized
 		data["index"] = index
 		data["roundBefore"] = round_before
+	elif hook_action != null:
+		var answers: Array[Dictionary] = []
+		for answer: InteractionResponse in hook_answers:
+			answers.append({"kind": String(answer.kind), "body": answer.body.to_data()})
+		data["hookAction"] = hook_action.to_data()
+		data["hookAnswers"] = answers
 	elif macro_vm != null:
 		data["programId"] = program_id
 		data["macroVm"] = macro_vm.to_data()

@@ -6,6 +6,7 @@ func run() -> void:
 	_test_round_condition_order()
 	_test_actor_spell_footprints()
 	_test_public_tactical_reaction_matrix(); _test_public_magic_matrix(); _test_public_area_reflection(); _test_public_remove_curse_matrix(); _test_public_destroy_magic_matrix(); _test_public_magic_detection_matrix(); _test_public_polymorph_matrix(); _test_random_weapon_table_fails_when_consumed(); _test_public_destroy_turn_undead_matrix(); _test_public_spell_point_drain_matrix(); _test_public_direct_damage_matrix(); _test_war_immediate_spell_matrix(); _test_public_special_condition_matrix(); _test_public_party_condition_matrix(); _test_public_permanent_poison_matrix(); _test_public_tangle_weed_correction_matrix(); _test_public_monster_friendly_group_matrix(); _test_war_helpless_spell_matrix(); _test_war_queued_actor_field_matrix(); _test_war_self_centered_field_matrix(); _test_war_phase_spell(); _test_war_physical_projectile_profile(); _test_missile_mode_collision_melee(); _test_random_power_projectile_staging(); _test_public_monster_spell_projectile_profile(); _test_public_repeated_combat_item(); _test_public_monster_turn_matrix(); _test_public_monster_retreat_paths(); _test_half_truth_allied_blue_dragon_activation(); _test_public_continuation_fumble_terminal_matrix(); _test_public_command_automation_matrix(); _test_weapon_condition_equipment_admission_and_neutrality(); _test_weapon_condition_combat_resolution(); _test_incapacitated_actor_turn_skipping_and_removal()
+	_test_classic_hostile_teams_fight_each_other()
 
 
 func _test_round_condition_order() -> void:
@@ -1004,3 +1005,36 @@ func _test_incapacitated_actor_turn_skipping_and_removal() -> void:
 	var proj_events: Array[DomainEvent] = []
 	var proj_res: int = rules.combat_flow.automation.monster_actions().process_projectile(proj_state, proj_content, proj_caster, proj_def, active_turn, _zeros(16), proj_events)
 	assert_equal([proj_res, proj_target.current_health, proj_field.actors.has_actor(proj_target.id)], [CombatMonsterActions.MONSTER_ATTACK_COMPLETED, -5, false], "monster projectile defeat removes character position from battlefield via remove_defeated_position")
+
+
+func _test_classic_hostile_teams_fight_each_other() -> void:
+	var rules := RealmzRules.new()
+	var team_one := _monster_definition("monster.team-one", [MonsterAttackDefinition.new(1, 1)])
+	team_one.classic_traitor = 1
+	team_one.movement_max = 0
+	team_one.missile_percent = 0
+	var team_two := _monster_definition("monster.team-two", [MonsterAttackDefinition.new(1, 1)])
+	team_two.classic_traitor = 2
+	var first := rules.monsters.build_battle_monster(team_one, "monster.team-one.0", false, 0, 0, _zeros(8))
+	var second := rules.monsters.build_battle_monster(team_two, "monster.team-two.0", false, 0, 0, _zeros(8))
+	var turncoat := rules.monsters.build_battle_monster(team_two, "monster.team-two.1", true, 0, 0, _zeros(8))
+	assert_equal([first.classic_traitor, second.classic_traitor, turncoat.classic_traitor, turncoat.traitor], [1, 2, 0, false], "battle setup keeps exact teams and a negative team-2 slot joins the party")
+	var spawned := rules.monsters.build_monster(team_two, "monster.team-two.spawn", -1, 0, 0, _zeros(8))
+	var party_spawn := rules.monsters.build_monster(team_two, "monster.team-two.ally", 0, 0, 0, _zeros(8))
+	assert_equal([spawned.classic_traitor, party_spawn.classic_traitor], [2, 0], "a spawn without an override keeps the record's team while an override replaces it")
+	var character := _character("character.hostile-teams")
+	var state := GameState.new(PartyState.new("map.test", Vector2i.ZERO, [character]), RealmzClock.new())
+	var battlefield := _blank_battlefield()
+	battlefield.actors.place_character(character.id, Vector2i(30, 30))
+	battlefield.actors.place_monster(first.id, Vector2i(45, 45), 0)
+	battlefield.actors.place_monster(second.id, Vector2i(46, 45), 0)
+	battlefield.actors.place_monster(turncoat.id, Vector2i(60, 60), 0)
+	state.combat = CombatState.new("battle.hostile-teams", [first, second, turncoat], 0, battlefield)
+	state.combat.set_turn_order([character.id, first.id, second.id, turncoat.id])
+	var hostile := func(actor: MonsterState, target_id: String) -> bool: return CombatMonsterActions.target_is_available(state, actor, target_id) and not CombatAiTargetFacts.monster_is_friendly(state, actor, target_id)
+	assert_equal([hostile.call(first, second.id), hostile.call(second, first.id), hostile.call(first, character.id), hostile.call(second, character.id)], [true, true, true, true], "teams 1 and 2 are enemies of each other and of the party")
+	assert_equal([hostile.call(turncoat, character.id), hostile.call(turncoat, first.id), hostile.call(turncoat, second.id)], [false, true, true], "the flipped team-2 monster fights both hostile teams beside the party")
+	var result := rules.combat_flow.submit_action(state, _content([team_one, team_two]), character.id, &"finish", "", _zeros(48))
+	var struck := result.events.filter(func(event: DomainEvent) -> bool: return event.payload.get("attackerId", event.payload.get("actorId", "")) == first.id and event.payload.get("targetId", "") == second.id)
+	assert_true(result.ok and not struck.is_empty(), "the team-1 monster attacks the adjacent team-2 monster on its turn")
+	assert_equal(MonsterState.from_data(second.to_data()).classic_traitor, 2, "saved combat state keeps the exact hostile team")

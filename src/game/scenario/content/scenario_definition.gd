@@ -5,6 +5,7 @@ extends RefCounted
 
 var _programs: Dictionary = {}
 var _actions: Dictionary = {}
+var _state_definitions: Dictionary = {}
 var _application_hooks: ScenarioApplicationHooks
 var _classic_fallthrough: bool = false
 var classic_records: ClassicRecordCatalog
@@ -25,13 +26,15 @@ func native_program_is_unavailable(program_id: String) -> bool:
 	return false
 
 
-func _init(programs: Array[ScenarioProgramDefinition], actions: Array[ScenarioActionDefinition], application_hooks: ScenarioApplicationHooks = null, classic_fallthrough: bool = false) -> void:
+func _init(programs: Array[ScenarioProgramDefinition], actions: Array[ScenarioActionDefinition], application_hooks: ScenarioApplicationHooks = null, classic_fallthrough: bool = false, state_defs: Array[ScenarioStateVariableDefinition] = []) -> void:
 	_application_hooks = application_hooks if application_hooks != null else ScenarioApplicationHooks.new()
 	_classic_fallthrough = classic_fallthrough
 	for program: ScenarioProgramDefinition in programs:
 		_programs[program.id] = program
 	for action: ScenarioActionDefinition in actions:
 		_actions[action.id] = action
+	for state_def: ScenarioStateVariableDefinition in state_defs:
+		_state_definitions["%s:%s" % [state_def.scope, state_def.name]] = state_def
 
 
 func allows_classic_fallthrough() -> bool:
@@ -44,6 +47,26 @@ func program_by_id(program_id: String) -> ScenarioProgramDefinition:
 
 func action_by_id(action_id: String) -> ScenarioActionDefinition:
 	return _actions.get(action_id) as ScenarioActionDefinition
+
+
+func state_definition(state_scope: String, name: String) -> ScenarioStateVariableDefinition:
+	var candidate: Variant = _state_definitions.get("%s:%s" % [state_scope, name])
+	if candidate is ScenarioStateVariableDefinition:
+		var typed: ScenarioStateVariableDefinition = candidate
+		return typed
+	return null
+
+
+func state_definitions() -> Array[ScenarioStateVariableDefinition]:
+	var keys: Array = _state_definitions.keys()
+	keys.sort()
+	var result: Array[ScenarioStateVariableDefinition] = []
+	for key: Variant in keys:
+		var candidate: Variant = _state_definitions[key]
+		if candidate is ScenarioStateVariableDefinition:
+			var typed: ScenarioStateVariableDefinition = candidate
+			result.append(typed)
+	return result
 
 
 func application_hook_program(hook: StringName) -> ScenarioProgramDefinition:

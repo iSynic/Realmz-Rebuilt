@@ -27,9 +27,8 @@ static func _decode_payload(kind: StringName, data: Dictionary, depth: int) -> S
 		ScenarioRuntimeContinuation.CLASSIC_PLAYER_MAP:
 			var player_map_id := _nonempty_string(data.get("playerMapId"))
 			return ScenarioInteractionContinuations.player_map(player_map_id) if data.size() == 1 and not player_map_id.is_empty() else null
-		ScenarioRuntimeContinuation.SAFE_CHOICE:
-			var option_count := _integer(data.get("optionCount"))
-			return ScenarioInteractionContinuations.safe_choice(option_count) if data.size() == 1 and option_count >= 1 and option_count <= 256 else null
+		ScenarioRuntimeContinuation.SAFE_CHOICE, ScenarioRuntimeContinuation.SAFE_ACKNOWLEDGE, ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK, ScenarioRuntimeContinuation.SAFE_NUMBER_INPUT, ScenarioRuntimeContinuation.SAFE_COMPANION_PICK:
+			return _decode_safe_interaction(kind, data)
 		ScenarioRuntimeContinuation.CLASSIC_CHOICE:
 			var values := _integers(data.get("values"))
 			if data.size() != 2 or values.size() != 5 or not data.get("gosub") is bool:
@@ -64,7 +63,7 @@ static func _decode_payload(kind: StringName, data: Dictionary, depth: int) -> S
 			return _decode_shop(data)
 		ScenarioRuntimeContinuation.CLASSIC_TEMPLE, ScenarioRuntimeContinuation.CLASSIC_TEMPLE_EXIT:
 			return _decode_temple(kind, data)
-		ScenarioRuntimeContinuation.CLASSIC_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.CLASSIC_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_MACRO, ScenarioRuntimeContinuation.CLASSIC_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.CLASSIC_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FUMBLE, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE:
+		ScenarioRuntimeContinuation.CLASSIC_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.CLASSIC_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_MACRO, ScenarioRuntimeContinuation.CLASSIC_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.CLASSIC_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.CLASSIC_COMBAT_FUMBLE, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE, ScenarioRuntimeContinuation.CLASSIC_COMBAT_HOOK, ScenarioRuntimeContinuation.SAFE_COMBAT_HOOK:
 			return _decode_combat(kind, data, depth)
 		ScenarioRuntimeContinuation.CLASSIC_OPCODE_DEATH_MACRO:
 			return _decode_opcode_death_macro(data, depth)
@@ -88,6 +87,76 @@ static func _decode_battle_prelude(data: Dictionary) -> ScenarioRuntimeContinuat
 		return null
 	var gosub: bool = data["gosub"]
 	return ScenarioCombatContinuations.battle_prelude(stage, message_id, opcode, gosub, extra_code, battle_number, context)
+
+
+static func _decode_safe_interaction(kind: StringName, data: Dictionary) -> ScenarioRuntimeContinuation:
+	match kind:
+		ScenarioRuntimeContinuation.SAFE_CHOICE:
+			var option_count := _integer(data.get("optionCount"))
+			return ScenarioInteractionContinuations.safe_choice(option_count) if data.size() == 1 and option_count >= 1 and option_count <= 256 else null
+		ScenarioRuntimeContinuation.SAFE_ACKNOWLEDGE:
+			return ScenarioInteractionContinuations.safe_acknowledge() if data.is_empty() else null
+		ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK:
+			return _decode_character_pick(data)
+		ScenarioRuntimeContinuation.SAFE_NUMBER_INPUT:
+			return _decode_number_input(data)
+		ScenarioRuntimeContinuation.SAFE_COMPANION_PICK:
+			return _decode_companion_pick(data)
+	return null
+
+
+static func _decode_character_pick(data: Dictionary) -> ScenarioRuntimeContinuation:
+	if data.size() != 1 or not data.get("characterIds") is Array:
+		return null
+	var raw_ids: Array = data["characterIds"]
+	if raw_ids.is_empty() or raw_ids.size() > 6:
+		return null
+	var ids := _strings(raw_ids)
+	if ids.size() != raw_ids.size():
+		return null
+	for char_id: String in ids:
+		if char_id.length() > 128:
+			return null
+	return ScenarioInteractionContinuations.safe_character_pick(ids)
+
+
+static func _decode_number_input(data: Dictionary) -> ScenarioRuntimeContinuation:
+	if data.size() != 2 or not data.has_all(["min", "max"]):
+		return null
+	var low_val: Variant = _signed_integer_or_null(data["min"])
+	var high_val: Variant = _signed_integer_or_null(data["max"])
+	if low_val == null or high_val == null:
+		return null
+	var low: int = low_val
+	var high: int = high_val
+	if low > high:
+		return null
+	return ScenarioInteractionContinuations.safe_number_input(low, high)
+
+
+static func _decode_companion_pick(data: Dictionary) -> ScenarioRuntimeContinuation:
+	var expected_fields := 1 + int(data.has("allowCancel"))
+	if data.size() != expected_fields or not data.get("companionIds") is Array:
+		return null
+	var allow_cancel := false
+	if data.has("allowCancel"):
+		if not data["allowCancel"] is bool or data["allowCancel"] != true:
+			return null
+		allow_cancel = true
+	var raw_ids: Array = data["companionIds"]
+	if raw_ids.is_empty() or raw_ids.size() > CompanionRecord.MAX_COMPANIONS:
+		return null
+	var ids: Array[String] = []
+	var seen: Dictionary = {}
+	for entry: Variant in raw_ids:
+		if not entry is String:
+			return null
+		var comp_id: String = entry
+		if comp_id.is_empty() or comp_id.length() > 128 or seen.has(comp_id):
+			return null
+		seen[comp_id] = true
+		ids.append(comp_id)
+	return ScenarioInteractionContinuations.safe_companion_pick(ids, allow_cancel)
 
 
 static func _decode_clock(data: Dictionary, depth: int) -> ScenarioRuntimeContinuation:
@@ -240,6 +309,8 @@ static func _decode_combat(kind: StringName, data: Dictionary, depth: int) -> Sc
 		return _decode_combat_movement(kind, expected_source, data, caller)
 	if kind in [ScenarioRuntimeContinuation.CLASSIC_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE]:
 		return _decode_combat_age(kind, expected_source, data, caller)
+	if kind in [ScenarioRuntimeContinuation.CLASSIC_COMBAT_HOOK, ScenarioRuntimeContinuation.SAFE_COMBAT_HOOK]:
+		return _decode_combat_hook(expected_source, data, caller)
 	return _decode_combat_macro(kind, expected_source, data, caller, depth)
 
 
@@ -266,6 +337,29 @@ static func _decode_combat_movement(kind: StringName, source_kind: StringName, d
 	if friendly:
 		return ScenarioCombatContinuations.friendly_collision(source_kind, battle_id, caller, actor_id, destination)
 	return ScenarioCombatContinuations.retreat(kind, source_kind, battle_id, caller, actor_id, StringName(mode), destination)
+
+
+static func _decode_combat_hook(source_kind: StringName, data: Dictionary, caller: ScenarioBattleCaller) -> ScenarioRuntimeContinuation:
+	if data.size() != 5 or not data.get("hookAction") is Dictionary or not data.get("hookAnswers") is Array:
+		return null
+	var action := InteractionResponse.from_data("", InteractionRequest.COMBAT, data["hookAction"]).body as InteractionResponse.CombatBody
+	var stored: Array = data["hookAnswers"]
+	if action == null or not action.is_valid() or action.action not in ScenarioCombatContinuationBody.HOOK_ACTIONS or stored.size() > ScenarioCombatContinuationBody.MAX_HOOK_ANSWERS:
+		return null
+	var answers: Array[InteractionResponse] = []
+	for entry: Variant in stored:
+		if not entry is Dictionary:
+			return null
+		var answer_data: Dictionary = entry
+		if answer_data.size() != 2 or not answer_data.get("kind") is String or not answer_data.get("body") is Dictionary:
+			return null
+		var answer_kind: String = answer_data["kind"]
+		var answer := InteractionResponse.from_data("", StringName(answer_kind), answer_data["body"])
+		if not answer.is_supported_kind():
+			return null
+		answers.append(answer)
+	var battle_id: String = data["battleId"]
+	return ScenarioCombatContinuations.hook_question(source_kind, battle_id, caller, action, answers)
 
 
 static func _decode_combat_age(kind: StringName, source_kind: StringName, data: Dictionary, caller: ScenarioBattleCaller) -> ScenarioRuntimeContinuation:
@@ -330,7 +424,7 @@ static func _decode_opcode_death_macro(data: Dictionary, depth: int) -> Scenario
 
 
 static func _safe_combat_kinds() -> Array[StringName]:
-	return [ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE]
+	return [ScenarioRuntimeContinuation.SAFE_COMBAT_FRIENDLY_COLLISION, ScenarioRuntimeContinuation.SAFE_COMBAT, ScenarioRuntimeContinuation.SAFE_COMBAT_RETREAT, ScenarioRuntimeContinuation.SAFE_COMBAT_AGE, ScenarioRuntimeContinuation.SAFE_COMBAT_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_DEATH_MACRO, ScenarioRuntimeContinuation.SAFE_COMBAT_ALLY, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE, ScenarioRuntimeContinuation.SAFE_COMBAT_HOOK]
 
 
 static func _integers(value: Variant) -> Array[int]:

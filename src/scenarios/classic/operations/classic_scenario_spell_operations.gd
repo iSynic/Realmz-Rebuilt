@@ -55,7 +55,7 @@ static func _continue(content: RealmzContent, state: GameState, rng: RealmzRng, 
 		var before_health := character.current_health
 		var before_conditions := character.conditions.values()
 		var race := content.characters.race_by_id(character.race_id)
-		var resolution := rules.magic.resolve_scenario_spell(character, spell, int(action.extra_code[1]), int(action.extra_code[2]), int(action.extra_code[3]) != 0, rng, content.characters.caste_by_id(character.caste_id), race)
+		var resolution := rules.magic.resolve_scenario_spell(character, spell, int(action.extra_code[1]), int(action.extra_code[2]), int(action.extra_code[3]) != 0, rng, content.characters.caste_by_id(character.caste_id), race, content.status_effects)
 		if resolution == null:
 			return ScenarioRuntimeOperationResult.failed(&"invalid_spell_effect", "Classic scenario spell inputs are invalid.")
 		var event_source := "classic-opcode-%d" % action.opcode

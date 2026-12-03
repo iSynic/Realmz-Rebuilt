@@ -42,6 +42,10 @@ Invoke-GodotGate "Project theme source assets" @("--headless", "--path", $repoRo
 Invoke-GodotGate "Complete script compilation" @("--headless", "--path", $repoRoot, "--script", "res://tools/verify_script_compilation.gd")
 Invoke-GodotGate -Label "Main scene smoke launch" -GodotArguments @("--headless", "--verbose", "--path", $repoRoot, "--script", "res://tools/verification_tree.gd", "--quit-after", "5") -RejectTeardownLeaks
 Invoke-GodotGate -Label "Headless test suite" -GodotArguments @("--headless", "--path", $repoRoot, "--script", "res://tests/test_runner.gd") -RejectTeardownLeaks
+Invoke-GodotGate -Label "Effective-state seam probe" -GodotArguments @("--headless", "--path", $repoRoot, "--script", "res://tools/actor_effective_state_probe.gd") -RejectTeardownLeaks
+Invoke-GodotGate -Label "Stage C domain hooks probe" -GodotArguments @("--headless", "--path", $repoRoot, "--script", "res://tools/stage_c_domain_hooks_probe.gd") -RejectTeardownLeaks
+Invoke-GodotGate -Label "Stage D companions probe" -GodotArguments @("--headless", "--path", $repoRoot, "--script", "res://tools/stage_d_companions_probe.gd") -RejectTeardownLeaks
+Invoke-GodotGate -Label "Phase 2 safe exploration probe" -GodotArguments @("--headless", "--path", $repoRoot, "--script", "res://tools/stage_p2_exploration_probe.gd") -RejectTeardownLeaks
 Invoke-GodotGate "Providence-Rebuilt package alignment" @("--headless", "--path", $repoRoot, "--script", "res://tools/providence_alignment_probe.gd")
 Invoke-GodotGate "Bundled party-setup catalogs" @("--headless", "--path", $repoRoot, "--script", "res://tools/generate_setup_catalogs.gd", "--", "--check")
 

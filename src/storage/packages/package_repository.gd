@@ -8,8 +8,10 @@ const SCHEMA_V4_HASH: String = "78b1e34503fd44fe7ce79d8225f09e36f303e8bf6c62dfbe
 const SCHEMA_V5_HASH: String = "ab3aca6322599dc348e48ddf82cffc99568bbbf598927ccba9377b24b396943c"
 const SCHEMA_V6_HASH: String = "5f7cbc80444bca4630f2989cfef4339a7c5ea6fe4c3af687f41c43280c33e439"
 const SCHEMA_V7_HASH: String = "b6af98b0541dd1bb34e06ca6644c6eb4e898d6da93ceffd4b182ef65339c6750"
-const SCHEMA_HASHES: Dictionary = {3: EXPECTED_SCHEMA_HASH, 4: SCHEMA_V4_HASH, 5: SCHEMA_V5_HASH, 6: SCHEMA_V6_HASH, 7: SCHEMA_V7_HASH}
-const DECODER_VERSION: int = 15
+const SCHEMA_V8_HASH: String = "457c22de21989bc25495743511ace917adad63ab4a8cb9f8997b70219ad71a1c"
+const SCHEMA_V9_HASH: String = "7ee35491006ce6092e5e7527035327b9129467bcf46436bf30d4493be75ee3bb"
+const SCHEMA_HASHES: Dictionary = {3: EXPECTED_SCHEMA_HASH, 4: SCHEMA_V4_HASH, 5: SCHEMA_V5_HASH, 6: SCHEMA_V6_HASH, 7: SCHEMA_V7_HASH, 8: SCHEMA_V8_HASH, 9: SCHEMA_V9_HASH}
+const DECODER_VERSION: int = 17
 const BUNDLED_CAMPAIGN_ROOT: String = "res://src/storage/packages/bundled_campaigns"
 const REQUIRED_DOCUMENTS: Array[String] = ["assets/index.json", "content.json", "scenario.json", "world.json"]
 const SUPPORTED_CAPABILITIES: Array[String] = [
@@ -18,8 +20,12 @@ const SUPPORTED_CAPABILITIES: Array[String] = [
 	"realmz.presentation.battle-atlas-v1",
 	"realmz.presentation.tileset-atlases-v1",
 	"realmz.scenario.classic-vm-v1",
+	"realmz.scenario.companions-v1",
 	"realmz.scenario.deferred-references-v1",
+	"realmz.scenario.rule-hooks-v1",
 	"realmz.scenario.safe-actions-v1",
+	"realmz.scenario.safe-exploration-v1",
+	"realmz.scenario.status-effects-v1",
 	"realmz.world.topology-v2",
 ]
 const DEFERRED_PACKAGE_CAPABILITIES: Array[String] = [
@@ -28,7 +34,7 @@ const DEFERRED_PACKAGE_CAPABILITIES: Array[String] = [
 
 var _last_error: String = ""
 var _package_cache := PackageGraphCache.new()
-var _receipt_store := PackageInstallReceiptStore.new([EXPECTED_SCHEMA_HASH, SCHEMA_V4_HASH, SCHEMA_V5_HASH, SCHEMA_V6_HASH, SCHEMA_V7_HASH], DECODER_VERSION, ApplicationLibraryIdentity.PACKAGE_HASH)
+var _receipt_store := PackageInstallReceiptStore.new([EXPECTED_SCHEMA_HASH, SCHEMA_V4_HASH, SCHEMA_V5_HASH, SCHEMA_V6_HASH, SCHEMA_V7_HASH, SCHEMA_V8_HASH, SCHEMA_V9_HASH], DECODER_VERSION, ApplicationLibraryIdentity.PACKAGE_HASH)
 var _archive_reader := PackageArchiveReader.new()
 var _document_cache := PackageDocumentCache.new(EXPECTED_SCHEMA_HASH, DECODER_VERSION)
 var _manifest_discovery := PackageManifestDiscovery.new(SCHEMA_HASHES, SUPPORTED_CAPABILITIES, DEFERRED_PACKAGE_CAPABILITIES, _archive_reader)
@@ -445,7 +451,7 @@ func _load_open_archive(archive: ZIPReader, source_path: String, progress_callba
 	if runtime_content == null:
 		_last_error = _domain_assembler.error_message()
 		return _validation_failure()
-	if int(manifest["schemaVersion"]) >= 7:
+	if int(manifest["schemaVersion"]) >= 7 and runtime_content.classic_records != null:
 		_last_error = PackageClassicRecordBinding.validate_source_receipt(archive, runtime_content.classic_records, runtime_assets)
 		if not _last_error.is_empty(): return _validation_failure()
 	if cached_documents.is_empty() and trusted_receipt.has("archiveSha256"):

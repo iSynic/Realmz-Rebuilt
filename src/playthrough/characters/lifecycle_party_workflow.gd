@@ -378,6 +378,9 @@ static func _materialize_initial_inventory(context: SessionWorkflowContext, char
 		var definition := context.content.items.item_by_id(caste.start_items()[index])
 		if definition == null:
 			return false
+		# Handing out a row the scenario never authored would put a nameless item in every pack.
+		if definition.is_unauthored():
+			continue
 		var instance := context.rules.inventory.add_item(character, definition, "%s.item.%d" % [character.id, index], true)
 		# Castle tests capacity before writing the item record. Its separate numitems
 		# counter advances too early; the direct model keeps only records that fit.

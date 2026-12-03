@@ -14,6 +14,16 @@ static func is_inventory_combat_action(action: StringName) -> bool:
 	return action in [&"equip_item", &"unequip_item", &"drop_item", &"split_item", &"join_item", &"identify_item", &"trade_item", &"use_scenario_item"]
 
 
+## A hooked item's battle use is a combat action, not an inventory edit: the battle that owns the
+## pending interaction resolves it, unlike a Classic door item that starts its own program.
+func is_hooked_scenario_item_use(body: InteractionResponse.CombatBody) -> bool:
+	if body == null or body.action != &"use_scenario_item" or not _context.content.has_rule_hooks_capability:
+		return false
+	var instance := _context.item_instance(_context.state.party.character_by_id(body.actor_id), body.item_instance_id)
+	var definition: ItemDefinition = null if instance == null else _context.content.items.item_by_id(instance.definition_id)
+	return definition != null and definition.script_hooks.has("onUse") and not FieldItemWorkflow.is_classic_door_item(definition)
+
+
 func submit_combat_inventory_response(body: InteractionResponse.CombatBody) -> SessionCoordinatorResult:
 	if body == null or not is_inventory_combat_action(body.action):
 		return SessionCoordinatorResult.rejected(&"invalid_inventory_combat_action", "The battle inventory operation is unavailable.")
@@ -257,6 +267,10 @@ func _use_item(intent: PlayerIntent) -> SessionCoordinatorResult:
 		rotation = target.rotation
 	var pending := CombatCastResources.pending(_context.state) if _active_combat() else null
 	if pending != null and pending.selection.action == &"use_item":
+		var staged_char := _context.state.party.character_by_id(pending.selection.actor_id)
+		var staged_item: ItemDefinition = null if pending.item == null else _context.content.items.item_by_id(pending.item.definition_id)
+		if _context.content.has_rule_hooks_capability and staged_char != null and staged_item != null and staged_item.script_hooks.has("onUse"):
+			return _use_hooked_item(staged_char, pending.selection.item_instance_id, target_id, target_ids, coordinate, rotation, target_coordinates, true)
 		return _combat_result(_context.rules.combat_flow.use_spell_item(_context.state, _context.content, pending.selection.actor_id, target_id, pending.selection.item_instance_id, _context.rng, coordinate, rotation, target_ids, target_coordinates))
 	var character := _context.state.party.character_by_id(actor_id)
 	if character == null:
@@ -265,6 +279,8 @@ func _use_item(intent: PlayerIntent) -> SessionCoordinatorResult:
 	var item: ItemDefinition = null if instance == null else _context.content.items.item_by_id(instance.definition_id)
 	if character == null or instance == null or item == null:
 		return SessionCoordinatorResult.rejected(&"unknown_item_instance", "The selected character does not carry that item instance.")
+	if _context.content.has_rule_hooks_capability and item.script_hooks.has("onUse"):
+		return _use_hooked_item(character, instance.id, target_id, target_ids, coordinate, rotation, target_coordinates, false)
 	if FieldItemWorkflow.is_classic_door_item(item):
 		return _context.scenario().start_item_xap(character, instance, item)
 	if _active_combat():
@@ -279,9 +295,68 @@ func _cast_spell(payload: SpellIntentPayload) -> SessionCoordinatorResult:
 		return _workflow(FieldMagicWorkflow.make_scroll(_context.workflow_context(), payload))
 	if payload.operation == &"use-scroll":
 		return _use_scroll(payload)
+	var spell := _context.content.magic.spell_by_id(payload.spell_id)
+	if _context.content.has_rule_hooks_capability and spell != null and spell.script_hooks.has("onCast"):
+		return _cast_hooked_spell(payload, spell)
 	if not _active_combat():
 		return _magic_transition(FieldMagicWorkflow.begin_field_spell(_context.workflow_context(), payload, _context.next_revision()))
 	return _combat_result(_context.rules.combat_flow.cast_spell(_context.state, _context.content, payload.caster_id, payload.target_id, payload.spell_id, payload.power, _context.rng, payload.coordinate, payload.rotation, payload.target_ids, payload.target_coordinates))
+
+
+func _cast_hooked_spell(payload: SpellIntentPayload, spell: SpellDefinition) -> SessionCoordinatorResult:
+	if not _active_combat():
+		var wf_ctx := _context.workflow_context()
+		var caster := _context.state.party.character_by_id(payload.caster_id)
+		var probe := FieldMagicWorkflow.field_spell_probe(wf_ctx, caster, spell, payload.power)
+		if not probe.allowed:
+			return SessionCoordinatorResult.rejected(&"field_spell_unavailable", probe.reason)
+		var targets := FieldMagicWorkflow.field_spell_target_ids(wf_ctx, caster, spell, payload.power, payload.target_ids, payload.target_id)
+		var required := FieldMagicWorkflow.field_spell_target_count(wf_ctx, spell, payload.power)
+		if targets.size() != required:
+			return _magic_transition(FieldMagicWorkflow.begin_field_spell(wf_ctx, payload, _context.next_revision()))
+		if required > 0 and FieldMagicResolver.selected_targets(_context.state.party, targets, FieldMagicResolver.includes_allies(_context.state.party, spell, payload.power)) == null:
+			return SessionCoordinatorResult.rejected(&"invalid_field_spell_target", "The spell target selection contains an unavailable or duplicate character.")
+		return SessionSafeHookWorkflow.start_spell_cast(_context, caster, spell, payload.power, false, targets)
+	var pre_release := _context.state.to_data() if CombatCastResources.pending(_context.state) != null else {}
+	if not pre_release.is_empty():
+		CombatCastResources.release(_context.state)
+	var eff_target := payload.caster_id if spell.target_type == 5 else payload.target_id
+	var combat_probe := _context.rules.combat_flow.magic.selection().probe_character_spell_cast(_context.state, _context.content, payload.caster_id, eff_target, spell.id, payload.power, payload.coordinate, payload.rotation, payload.target_ids, payload.target_coordinates)
+	if not combat_probe.allowed:
+		if not pre_release.is_empty():
+			_context.state.restore_from_data(pre_release)
+		return _combat_result(combat_probe.denial_result())
+	var combat_caster := _context.state.party.character_by_id(payload.caster_id)
+	var combat_targets: Array[String] = payload.target_ids.duplicate()
+	if combat_targets.is_empty() and not eff_target.is_empty():
+		combat_targets.append(eff_target)
+	return SessionSafeHookWorkflow.start_spell_cast(_context, combat_caster, spell, payload.power, true, combat_targets, payload.coordinate, payload.rotation, payload.target_coordinates)
+
+
+func _use_hooked_item(character: CharacterState, instance_id: String, target_id: String, target_ids: Array[String], coordinate: Vector2i, rotation: int, target_coordinates: Array[Vector2i], had_staged: bool) -> SessionCoordinatorResult:
+	var pre_release := _context.state.to_data() if had_staged else {}
+	if had_staged:
+		CombatCastResources.release(_context.state)
+	var instance := _context.item_instance(character, instance_id)
+	var item: ItemDefinition = null if instance == null else _context.content.items.item_by_id(instance.definition_id)
+	if instance == null or item == null:
+		if not pre_release.is_empty():
+			_context.state.restore_from_data(pre_release)
+		return SessionCoordinatorResult.rejected(&"unknown_item_instance", "The selected character does not carry that item instance.")
+	if _active_combat():
+		var combat_probe := _context.rules.combat_flow.magic.probe_character_item_spell(_context.state, _context.content, character.id, target_id, instance.id, coordinate, rotation, target_ids, target_coordinates)
+		if not combat_probe.allowed:
+			if not pre_release.is_empty():
+				_context.state.restore_from_data(pre_release)
+			return _combat_result(combat_probe.denial_result())
+	else:
+		var field_probe := FieldItemWorkflow.field_item_use_probe(_context.workflow_context(), character, instance, item)
+		if not field_probe.allowed:
+			return SessionCoordinatorResult.rejected(&"item_cannot_be_used", field_probe.reason)
+	var targets: Array[String] = target_ids.duplicate()
+	if targets.is_empty() and not target_id.is_empty():
+		targets.append(target_id)
+	return SessionSafeHookWorkflow.start_item_use(_context, character, instance, item, _active_combat(), targets, coordinate, rotation, target_coordinates)
 
 
 func _use_scroll(payload: SpellIntentPayload) -> SessionCoordinatorResult:

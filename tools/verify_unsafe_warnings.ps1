@@ -26,8 +26,10 @@ $settings = @("[debug]") + @($budget.warnings | ForEach-Object { "gdscript/warni
 [System.IO.File]::WriteAllText($overridePath, ($settings -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
 try {
     $engineLog = Join-Path ([IO.Path]::GetTempPath()) ("realmz-warnings-" + [Guid]::NewGuid().ToString("N") + ".log")
+    $ErrorActionPreference = "Continue"
     $output = @(& $GodotPath --headless --log-file $engineLog --path $repoRoot --script "res://tools/verify_script_compilation.gd" 2>&1 | ForEach-Object { "$_" })
 } finally {
+    $ErrorActionPreference = "Stop"
     Remove-Item -LiteralPath $overridePath -Force
 }
 if (-not ($output -match '^Compiled \d+ project scripts\.$')) { throw "Unsafe-warning compilation pass did not complete." }

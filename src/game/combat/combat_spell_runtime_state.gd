@@ -73,6 +73,19 @@ func clear_field_collisions() -> void:
 	_field_collision_slots.clear()
 
 
+func on_turn_actor_removed(actor_id: String, removed_index: int, new_order_size: int) -> void:
+	for index: int in range(_persistent_fields.size() - 1, -1, -1):
+		var field: PersistentCombatField = _persistent_fields[index]
+		if field.caster_id == actor_id:
+			_field_collision_slots.erase(field.slot)
+			_persistent_fields.remove_at(index)
+			continue
+		if removed_index >= 0 and field.phase_turn_index > removed_index:
+			field.phase_turn_index -= 1
+		if new_order_size > 0 and field.phase_turn_index >= new_order_size:
+			field.phase_turn_index = new_order_size - 1
+
+
 func restore_persistent_fields(fields: Array[PersistentCombatField], collision_slots: Array[int]) -> void:
 	_persistent_fields = fields.duplicate()
 	_field_collision_slots.clear()

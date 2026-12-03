@@ -5,9 +5,14 @@ extends CombatAiScoringSupport
 
 const HARMFUL_CONDITIONS: Array[int] = [ConditionRules.RUNS_AWAY, ConditionRules.HELPLESS, ConditionRules.TANGLED, ConditionRules.CURSED, ConditionRules.STUPID, ConditionRules.SLOW, ConditionRules.POISONED, ConditionRules.TURNED_TO_STONE, ConditionRules.BLIND, ConditionRules.DISEASED, ConditionRules.CONFUSED, ConditionRules.HINDERED_ATTACKS, ConditionRules.HINDERED_DEFENSE, ConditionRules.SILENCED]
 
-func choose_monster_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, rng: RealmzRng, allow_missile: bool = true) -> Dictionary:
-	if monster.conditions.is_active(ConditionRules.RUNS_AWAY):
+func choose_monster_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, rng: RealmzRng, allow_missile: bool = true, events: Array[DomainEvent] = []) -> Dictionary:
+	if ActorEffectiveState.has_monster_trait(monster, &"berserk", content.status_effects):
+		return {"action": &"advance"}
+	if ActorEffectiveState.has_monster_condition(monster, ConditionRules.RUNS_AWAY, content.status_effects):
 		return {"action": &"retreat"}
+	var hook_plan := _hook_monster_plan(state, content, monster, definition, rng, events)
+	if not hook_plan.is_empty():
+		return hook_plan
 	var decision := CombatDecisionContext.new()
 	var adjacent := not _hostile_adjacent_ids_for_monster(state, monster).is_empty()
 	var choices: Array[Dictionary] = []
@@ -26,10 +31,10 @@ func choose_monster_plan(state: GameState, content: RealmzContent, monster: Mons
 
 func _advance_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, adjacent: bool, decision: CombatDecisionContext) -> Dictionary:
 	var actions: CombatMonsterActions = _context.automation().monster_actions()
-	if adjacent and actions.attack_limit(monster, definition) > 0:
+	if adjacent and actions.attack_limit(monster, definition, content.status_effects) > 0:
 		return {"action": &"advance", "score": 560}
 	var turn := state.combat.turns.active_turn
-	var movement: int = turn.movement_remaining if turn != null and turn.movement_remaining >= 0 else actions.movement_allowance(monster, definition)
+	var movement: int = turn.movement_remaining if turn != null and turn.movement_remaining >= 0 else actions.movement_allowance(monster, definition, content.status_effects)
 	if movement <= 0: return {}
 	var field := state.combat.battlefield
 	var terrain: BattleTerrainSetDefinition = actions.battle_terrain_set(content, field)
@@ -42,21 +47,24 @@ func _advance_plan(state: GameState, content: RealmzContent, monster: MonsterSta
 			if actions.target_is_available(state, monster, target_id): targets.append(target_id)
 	var pursuit_goals := CombatPursuitGoals.new(_context)
 	var profiles := pursuit_goals.monster_profiles(state, content, monster, definition)
+	var has_attacks := actions.attack_limit(monster, definition, content.status_effects) > 0
 	for target_id: String in targets:
 		var anchors := pursuit_goals.firing_anchors(state, content, monster.id, target_id, profiles, decision)
-		if actions.attack_limit(monster, definition) > 0 and anchors.has(field.actors.actor_position(monster.id)):
+		if has_attacks and anchors.has(field.actors.actor_position(monster.id)):
 			anchors.clear()
-		var step := _context.battlefield.probe_path_step_toward_actors(field, terrain, monster.id, [target_id], movement, [], [], anchors, actions.attack_limit(monster, definition) > 0)
+		var step := _context.battlefield.probe_path_step_toward_actors(field, terrain, monster.id, [target_id], movement, [], [], anchors, has_attacks)
 		if step.allowed:
-			return {"action": &"advance", "score": 100, "targetId": target_id, "pursuitPlan": CombatPursuitPlan.new(field, monster.id, target_id, movement, actions.attack_limit(monster, definition) > 0, step)}
+			return {"action": &"advance", "score": 100, "targetId": target_id, "pursuitPlan": CombatPursuitPlan.new(field, monster.id, target_id, movement, has_attacks, step)}
 	return {}
 
 
 func best_monster_spell_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, decision: CombatDecisionContext = null) -> Dictionary:
 	if state.monster_spellcasting_blocked or state.combat.actor_statuses.was_attacked(monster.id) or definition.magic_attack_count <= 0:
 		return {}
+	if ActorEffectiveState.has_monster_trait(monster, &"berserk", content.status_effects):
+		return {}
 	for condition: int in [ConditionRules.STUPID, ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS]:
-		if monster.conditions.is_active(condition):
+		if ActorEffectiveState.has_monster_condition(monster, condition, content.status_effects):
 			return {}
 	var best: Dictionary = {}
 	if decision == null: decision = CombatDecisionContext.new()
@@ -112,29 +120,29 @@ func _monster_spell_power_plan(state: GameState, content: RealmzContent, monster
 	var friendly := spell.target_type == 5 or spell.cannot == 4 or cure_index >= 0 or spell_point_restore
 	var candidates: Array[String] = []
 	for character: CharacterState in state.party.characters():
-		if character.current_health > 0 and (character.classic_traitor == monster.classic_traitor) == friendly and (spell.target_type != 5 or character.id == monster.id) and (not spell_point_restore or _target_missing_spell_points(state, character.id) > 0) and (not spell_point_drain or _target_spell_points(state, character.id) > 0) and (cure_index < 0 or character.conditions.is_active(cure_index)) and (effect_index < 0 or character.conditions.value(effect_index) == 0) and (cure_index >= 0 or character.id == monster.id or not _target_reflects(state, character.id)) and (friendly or not _target_hard_immune(state, content, character.id, spell)) and state.combat.battlefield.actors.has_actor(character.id) and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, character.id, spell, power):
+		if character.current_health > 0 and (character.classic_traitor == monster.classic_traitor) == friendly and (spell.target_type != 5 or character.id == monster.id) and (not spell_point_restore or _target_missing_spell_points(state, character.id, content.status_effects) > 0) and (not spell_point_drain or _target_spell_points(state, character.id) > 0) and (cure_index < 0 or character.conditions.is_active(cure_index)) and (effect_index < 0 or ActorEffectiveState.character_condition_value(character, effect_index, content.status_effects) == 0) and (cure_index >= 0 or character.id == monster.id or not _target_reflects(state, character.id, content.status_effects)) and (friendly or not _target_hard_immune(state, content, character.id, spell)) and state.combat.battlefield.actors.has_actor(character.id) and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, character.id, spell, power):
 			candidates.append(character.id)
 	for candidate: MonsterState in state.combat.roster.monsters():
-		if candidate.current_health > 0 and (candidate.classic_traitor == monster.classic_traitor) == friendly and (spell.target_type != 5 or candidate.id == monster.id) and (not spell_point_restore or _target_missing_spell_points(state, candidate.id) > 0 and (candidate.id != monster.id or not _self_restore_is_net_loss(spell, power))) and (not spell_point_drain or _target_spell_points(state, candidate.id) > 0) and (cure_index < 0 or candidate.conditions.is_active(cure_index)) and (effect_index < 0 or candidate.conditions.value(effect_index) == 0) and (cure_index >= 0 or candidate.id == monster.id or not _target_reflects(state, candidate.id)) and (friendly or not _target_hard_immune(state, content, candidate.id, spell)) and state.combat.battlefield.actors.has_actor(candidate.id) and content.combat.monster_by_id(candidate.definition_id) != null and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, candidate.id, spell, power):
+		if candidate.current_health > 0 and (candidate.classic_traitor == monster.classic_traitor) == friendly and (spell.target_type != 5 or candidate.id == monster.id) and (not spell_point_restore or _target_missing_spell_points(state, candidate.id, content.status_effects) > 0 and (candidate.id != monster.id or not _self_restore_is_net_loss(spell, power))) and (not spell_point_drain or _target_spell_points(state, candidate.id) > 0) and (cure_index < 0 or candidate.conditions.is_active(cure_index)) and (effect_index < 0 or ActorEffectiveState.monster_condition_value(candidate, effect_index, content.status_effects) == 0) and (cure_index >= 0 or candidate.id == monster.id or not _target_reflects(state, candidate.id, content.status_effects)) and (friendly or not _target_hard_immune(state, content, candidate.id, spell)) and state.combat.battlefield.actors.has_actor(candidate.id) and content.combat.monster_by_id(candidate.definition_id) != null and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, candidate.id, spell, power):
 			candidates.append(candidate.id)
 	if candidates.is_empty():
 		return {}
 	var healing: bool = _context.automation().is_source_backed_combat_healing_spell(spell)
 	var target_scores: Dictionary = {}
 	for target_id: String in candidates:
-		target_scores[target_id] = _monster_target_score(state, target_id, spell, power, healing, cure_index, effect_index)
+		target_scores[target_id] = _monster_target_score(state, target_id, spell, power, healing, cure_index, effect_index, content.status_effects)
 	candidates.sort_custom(func(left: String, right: String) -> bool: return int(target_scores[left]) > int(target_scores[right]) or (target_scores[left] == target_scores[right] and left < right))
 	var selected: Array[String] = []
 	for target_id: String in candidates:
 		if selected.size() >= (power if spell.target_type == 0 else 1):
 			break
-		if cure_index >= 0 or spell_point_restore or spell_point_drain or not healing or _target_missing_health(state, target_id) > 0:
+		if cure_index >= 0 or spell_point_restore or spell_point_drain or not healing or _target_missing_health(state, target_id, content.status_effects) > 0:
 			selected.append(target_id)
 	if selected.is_empty():
 		return {}
 	var score := 0
 	for target_id: String in selected:
-		score += _monster_target_score(state, target_id, spell, power, healing, cure_index, effect_index)
+		score += _monster_target_score(state, target_id, spell, power, healing, cure_index, effect_index, content.status_effects)
 	return {"spellId": spell.id, "spellSlot": slot, "power": power, "targetIds": selected, "score": score - spell.cost * power * 3}
 
 
@@ -180,9 +188,9 @@ func _monster_destroy_magic_plan(state: GameState, content: RealmzContent, monst
 func _monster_polymorph_plan(state: GameState, content: RealmzContent, monster: MonsterState, spell: SpellDefinition, slot: int, power: int) -> Dictionary:
 	var best: Dictionary = {}
 	for target: MonsterState in state.combat.roster.monsters():
-		if target.current_health <= 0 or target.classic_traitor == monster.classic_traitor or not state.combat.battlefield.actors.has_actor(target.id) or _target_reflects(state, target.id) or _target_hard_immune(state, content, target.id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, target.id, spell, power):
+		if target.current_health <= 0 or target.classic_traitor == monster.classic_traitor or not state.combat.battlefield.actors.has_actor(target.id) or _target_reflects(state, target.id, content.status_effects) or _target_hard_immune(state, content, target.id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, monster.id, target.id, spell, power):
 			continue
-		best = _prefer(best, {"spellId": spell.id, "spellSlot": slot, "power": power, "targetIds": [target.id], "score": 440 + target.hit_dice * 20 + target.current_health - spell.cost * power * 3})
+		best = _prefer(best, {"spellId": spell.id, "spellSlot": slot, "power": power, "targetIds": [target.id], "score": 440 + ActorEffectiveState.monster_stat(target, &"hit_dice", content.status_effects) * 20 + target.current_health - spell.cost * power * 3})
 	return best
 
 
@@ -215,7 +223,7 @@ func _monster_group_spell_power_plan(state: GameState, content: RealmzContent, m
 			continue
 		var is_friendly := _actor_is_friendly_to_monster(state, monster, target_id)
 		if healing:
-			if _target_missing_health(state, target_id) > 0:
+			if _target_missing_health(state, target_id, content.status_effects) > 0:
 				effective_target_count += 1
 				effective_target_balance += 1 if is_friendly else -1
 		elif cure_index >= 0:
@@ -223,11 +231,11 @@ func _monster_group_spell_power_plan(state: GameState, content: RealmzContent, m
 				effective_target_count += 1
 				effective_target_balance += 1 if is_friendly else -1
 		elif spell_point_restore:
-			if _target_missing_spell_points(state, target_id) > 0:
+			if _target_missing_spell_points(state, target_id, content.status_effects) > 0:
 				effective_target_count += 1
 				effective_target_balance += 1 if is_friendly else -1
 		elif condition_index >= 0:
-			if _target_condition_value(state, target_id, condition_index) == 0:
+			if _target_condition_value(state, target_id, condition_index, content.status_effects) == 0:
 				effective_target_count += 1
 				effective_target_balance += (-1 if is_friendly else 1) if condition_index in HARMFUL_CONDITIONS else (1 if is_friendly else -1)
 		else:
@@ -277,9 +285,9 @@ func _monster_area_spell_power_plan(state: GameState, content: RealmzContent, mo
 						continue
 					if _actor_is_friendly_to_monster(state, monster, target_id):
 						harms_friend = true
-					elif _target_reflects(state, target_id):
+					elif _target_reflects(state, target_id, content.status_effects):
 						harms_friend = true
-					elif not _target_hard_immune(state, content, target_id, spell) and (condition_index < 0 or _target_condition_value(state, target_id, condition_index) == 0):
+					elif not _target_hard_immune(state, content, target_id, spell) and (condition_index < 0 or _target_condition_value(state, target_id, condition_index, content.status_effects) == 0):
 						hostile_ids[target_id] = true
 				if not harms_friend and not hostile_ids.is_empty():
 					placements.append({"center": center, "hostileCount": hostile_ids.size()})
@@ -330,10 +338,11 @@ func _monster_ray_spell_power_plan(state: GameState, content: RealmzContent, mon
 	return best
 
 
-func _monster_target_score(state: GameState, target_id: String, spell: SpellDefinition, power: int, healing: bool, cure_index: int = -1, effect_index: int = -1) -> int:
+func _monster_target_score(state: GameState, target_id: String, spell: SpellDefinition, power: int, healing: bool, cure_index: int = -1, effect_index: int = -1, definitions: Dictionary = {}) -> int:
 	var expected := expected_spell_effect(spell, power)
 	if ClassicSpellSpecialEffectRules.is_combat_spell_point_restore_spell(spell):
-		return 620 + mini(_target_missing_spell_points(state, target_id), expected) * 5 + _target_missing_spell_points(state, target_id)
+		var missing_sp := _target_missing_spell_points(state, target_id, definitions)
+		return 620 + mini(missing_sp, expected) * 5 + missing_sp
 	if ClassicSpellSpecialEffectRules.is_combat_spell_point_drain_spell(spell):
 		return 540 + mini(_target_spell_points(state, target_id), expected) * 6 + _target_spell_points(state, target_id)
 	if cure_index >= 0:
@@ -344,7 +353,69 @@ func _monster_target_score(state: GameState, target_id: String, spell: SpellDefi
 			return 520 + (mini(3, duration) if CombatProtectionThreats.is_ward(effect_index) else duration) * 8
 		return 420 + expected * 5 + _lethal_bonus(state, target_id, expected) + _maximum_condition_duration(spell, power) * 4
 	if healing:
-		var missing := _target_missing_health(state, target_id)
-		var health_percent := 100 * _target_health(state, target_id) / maxi(1, _target_maximum_health(state, target_id))
+		var missing := _target_missing_health(state, target_id, definitions)
+		var health_percent := 100 * _target_health(state, target_id) / maxi(1, _target_maximum_health(state, target_id, definitions))
 		return (950 if health_percent <= 35 else 650 if health_percent <= 65 else 180) + mini(missing, expected) * 5
 	return 340 + expected * 5 + _lethal_bonus(state, target_id, expected)
+
+
+func _hook_monster_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, rng: RealmzRng, events: Array[DomainEvent]) -> Dictionary:
+	if _context.hooks == null or not _context.hooks.is_active() or definition == null or not definition.script_hooks.has("chooseAiAction"):
+		return {}
+	var enemies: Array[String] = []
+	var allies: Array[String] = []
+	for id: String in CombatAiTargetFacts.all_actor_ids(state):
+		if id == monster.id:
+			continue
+		var handle := ("char:" + id) if state.party.character_by_id(id) != null else ("mon:" + id)
+		if _actor_is_friendly_to_monster(state, monster, id):
+			allies.append(handle)
+		else:
+			enemies.append(handle)
+	var max_hp := maxi(1, ActorEffectiveState.monster_stat(monster, &"maximum_health", content.status_effects))
+	var hp_pct := clampi((monster.current_health * 100) / max_hp, 0, 100)
+	var decision := _context.hooks.choose_ai_action(state, content, monster, definition, state.combat.turns.round_number, enemies, allies, hp_pct, rng, events)
+	var kind_val: Variant = decision.get("kind", "fallback")
+	var kind: String = kind_val if kind_val is String else "fallback"
+	if kind == "fallback":
+		return {}
+	var raw_target: Variant = decision.get("target", "")
+	var target_str: String = raw_target if raw_target is String else ""
+	var target_id := _strip_actor_handle(target_str)
+	match kind:
+		"pass":
+			return {"action": &"pass"}
+		"flee":
+			return {"action": &"retreat", "targetId": target_id} if not target_id.is_empty() else {"action": &"retreat"}
+		"attack", "move":
+			return {"action": &"advance", "targetId": target_id} if not target_id.is_empty() else {"action": &"advance"}
+		"cast", "summon":
+			var spell_val: Variant = decision.get("spellId", "")
+			var spell_id: String = spell_val if spell_val is String else ""
+			if spell_id.is_empty() or content.magic.spell_by_id(spell_id) == null:
+				return {}
+			var power_val: Variant = decision.get("powerLevel", 1)
+			var power_int: int = power_val if power_val is int else 1
+			var power := clampi(power_int, 1, 7)
+			var spell_plan: Dictionary = {"spellId": spell_id, "spellSlot": 0, "power": power, "targetIds": [target_id] if not target_id.is_empty() else []}
+			var coord_val: Variant = decision.get("coord")
+			if coord_val is Dictionary:
+				var coord_dict: Dictionary = coord_val
+				var cx: Variant = coord_dict.get("x")
+				var cy: Variant = coord_dict.get("y")
+				if cx is int and cy is int:
+					var ix: int = cx
+					var iy: int = cy
+					var cell := Vector2i(ix, iy)
+					spell_plan["coordinate"] = cell
+					spell_plan["targetCoordinates"] = [cell]
+			return {"action": &"cast", "spellPlan": spell_plan}
+	return {}
+
+
+static func _strip_actor_handle(handle: String) -> String:
+	if handle.begins_with("char:"):
+		return handle.trim_prefix("char:")
+	if handle.begins_with("mon:"):
+		return handle.trim_prefix("mon:")
+	return handle

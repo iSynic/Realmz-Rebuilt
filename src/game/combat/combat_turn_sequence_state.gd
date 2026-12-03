@@ -150,10 +150,38 @@ func restart_active_turn_after_undo() -> void:
 	undo_state = null
 
 
-func append_turn_actor(actor_id: String) -> void:
-	if not actor_id.is_empty() and not _actor_ids.has(actor_id):
-		_turn_order.append(actor_id)
-		_actor_ids[actor_id] = true
+func update_turn_actor(actor_id: String, present: bool) -> int:
+	if present:
+		if not actor_id.is_empty() and not _actor_ids.has(actor_id):
+			_turn_order.append(actor_id)
+			_actor_ids[actor_id] = true
+			return _turn_order.size() - 1
+		return -1
+	return _remove_turn_actor(actor_id)
+
+
+func _remove_turn_actor(actor_id: String) -> int:
+	if actor_id.is_empty() or not _actor_ids.has(actor_id):
+		return -1
+	var removed_index := _turn_order.find(actor_id)
+	if removed_index < 0:
+		_actor_ids.erase(actor_id)
+		return -1
+	_turn_order.remove_at(removed_index)
+	_actor_ids.erase(actor_id)
+	_character_targets.erase(actor_id)
+	for owner_id: String in _character_targets.keys():
+		if _character_targets[owner_id] == actor_id:
+			_character_targets.erase(owner_id)
+	if removed_index < turn_index:
+		turn_index -= 1
+		if undo_state != null and removed_index < undo_state.turn_index:
+			undo_state.turn_index -= 1
+	elif removed_index == turn_index:
+		_reset_activation()
+		if _turn_order.is_empty() or turn_index >= _turn_order.size():
+			turn_index = 0
+	return removed_index
 
 
 func _retain_item_power(instance_id: String, definition_id: String, power: int) -> bool:

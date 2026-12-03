@@ -89,7 +89,27 @@ static func value_matches_type(value: Variant, value_type: StringName, max_lengt
 				return false
 			var text: String = value
 			return max_length < 0 or text.length() <= max_length
-		&"bool-array", &"int-array", &"float-array", &"string-array", &"character-snapshot-array":
+		&"actor-ref":
+			if not value is String:
+				return false
+			var handle: String = value
+			return (handle.begins_with("character:") and handle.length() > 10) or (handle.begins_with("char:") and handle.length() > 5) or (handle.begins_with("mon:") and handle.length() > 4) or (handle.begins_with("comp:") and handle.length() > 5)
+		&"effect-ref":
+			if not value is String:
+				return false
+			var effect_handle: String = value
+			return effect_handle.begins_with("eff:") and effect_handle.length() > 4
+		&"companion-ref":
+			if not value is String:
+				return false
+			var companion_handle: String = value
+			return companion_handle.begins_with("comp:") and companion_handle.length() > 5
+		&"coord":
+			if not value is Dictionary:
+				return false
+			var coord: Dictionary = value
+			return coord.size() == 2 and coord.get("x") is int and coord.get("y") is int
+		&"bool-array", &"int-array", &"float-array", &"string-array", &"character-snapshot-array", &"actor-ref-array", &"effect-ref-array", &"companion-ref-array", &"coord-array":
 			if not value is Array:
 				return false
 			var items: Array = value
@@ -117,8 +137,7 @@ static func _evaluate_variable(expression: SafeExpressionDefinition, frame: Scen
 			return {"ok": true, "value": frame.context_value(expression.name)}
 		&"persistent":
 			var state_scope := expression.state_scope if not expression.state_scope.is_empty() else "campaign"
-			var owner_id := expression.owner_id if not expression.owner_id.is_empty() else frame.definition_id
-			return {"ok": true, "value": runtime_api.read_action_state(state_scope, owner_id, expression.name)}
+			return {"ok": true, "value": runtime_api.read_action_state(state_scope, expression.owner_id, expression.name, null, frame.definition_id)}
 	return {"ok": false, "error": "Safe variable scope '%s' is unavailable." % expression.scope}
 
 

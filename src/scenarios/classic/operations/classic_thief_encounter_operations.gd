@@ -95,7 +95,7 @@ func _attempt(encounter: ComplexEncounterDefinition, gosub: bool, selection: Int
 	var flags := _state.scenario_progress.encounters.thief_type_flags(thief) if thief != null else []
 	if thief == null:
 		return ScenarioRuntimeOperationResult.failed(&"invalid_thief_encounter", "The pending Complex Encounter has no Thief record.")
-	if character == null or not _character_eligible(character) or not _action_available(character, thief, flags, action_index):
+	if character == null or not _character_eligible(character, _content.status_effects) or not _action_available(character, thief, flags, action_index):
 		return ScenarioRuntimeOperationResult.rejected(&"invalid_interaction_response", "Thief Encounter action or character is unavailable.")
 	flags[action_index] = false
 	var trap_armed := flags[9]
@@ -123,7 +123,7 @@ func _start_pick_lock(encounter: ComplexEncounterDefinition, thief: ThiefEncount
 		return ScenarioRuntimeOperationResult.failed(&"invalid_pick_lock_state", "Pick Lock could not build its deterministic tumbler sequence.")
 	var request := InteractionRequest.from_payload(request_id, InteractionRequest.PICK_LOCK, {
 		"encounterId": encounter.id, "actionIndex": action_index, "actionLabel": ClassicPickLockRules.action_label(action_index),
-		"characterId": character.id, "characterName": character.name, "portraitId": character.portrait_id,
+		"characterId": character.id, "characterName": character.name, "portraitId": ActorEffectiveState.character_portrait_id(character, _content.status_effects),
 		"chancePercent": chance, "yellowThreshold": ClassicPickLockRules.yellow_threshold(chance),
 		"greenThreshold": ClassicPickLockRules.green_threshold(chance), "frameRate": ClassicPickLockRules.FRAME_RATE,
 		"timeLimitFrames": ClassicPickLockRules.time_limit_frames(thief.tumblers),
@@ -213,7 +213,7 @@ func _apply_trap(encounter: ComplexEncounterDefinition, thief: ThiefEncounterDef
 		for target: CharacterState in targets:
 			castes.append(_content.characters.caste_by_id(target.caste_id))
 			races.append(_content.characters.race_by_id(target.race_id))
-		var spell_result := _rules.magic.resolve_scenario_group_spell(targets, spell, spell_power, 0, false, _rng, castes, races)
+		var spell_result := _rules.magic.resolve_scenario_group_spell(targets, spell, spell_power, 0, false, _rng, castes, races, _content.status_effects)
 		if spell_result == null:
 			return ScenarioRuntimeOperationResult.failed(&"invalid_thief_trap_spell", "Thief Encounter references an unavailable or invalid trap spell.")
 		for index: int in spell_result.resolutions.size():
@@ -238,7 +238,7 @@ func _thief_request(encounter: ComplexEncounterDefinition, request_id: String, p
 	var flags := _state.scenario_progress.encounters.thief_type_flags(thief)
 	var characters: Array[Dictionary] = []
 	for character: CharacterState in _state.party.characters():
-		if not _character_eligible(character):
+		if not _character_eligible(character, _content.status_effects):
 			continue
 		var actions: Array[Dictionary] = []
 		for index: int in ClassicPickLockRules.ACTION_LABELS.size():
@@ -247,7 +247,7 @@ func _thief_request(encounter: ComplexEncounterDefinition, request_id: String, p
 			var enabled := _action_available(character, thief, flags, index)
 			var reason := "" if enabled else "This action is no longer available." if not flags[index] else "This character lacks the required ability." if ability == 0 else "The authored modifier reduces this action below zero."
 			actions.append({"index": index, "label": ClassicPickLockRules.action_label(index), "value": value, "enabled": enabled, "reason": reason})
-		characters.append({"id": character.id, "name": character.name, "portraitId": character.portrait_id, "actions": actions})
+		characters.append({"id": character.id, "name": character.name, "portraitId": ActorEffectiveState.character_portrait_id(character, _content.status_effects), "actions": actions})
 	var sounds := thief.prompt_sounds()
 	var opening_sound := sounds[0] if play_opening_sound and not sounds.is_empty() else 0
 	return InteractionRequest.from_payload(request_id, InteractionRequest.THIEF_ENCOUNTER, {"encounterId": encounter.id, "prompt": message.text if message != null else "", "soundId": opening_sound, "characters": characters}) if not characters.is_empty() else null
@@ -257,8 +257,8 @@ func _thief_definition(encounter: ComplexEncounterDefinition) -> ThiefEncounterD
 	return _content.scenario_records.thief_encounter_by_id(encounter.thief_success) if encounter != null and encounter.thief else null
 
 
-static func _character_eligible(character: CharacterState) -> bool:
-	return character != null and character.current_health > 0 and not character.conditions.is_active(ConditionRules.ANIMATED)
+static func _character_eligible(character: CharacterState, definitions: Dictionary = {}) -> bool:
+	return character != null and character.current_health > 0 and not ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, definitions)
 
 
 static func _action_available(character: CharacterState, thief: ThiefEncounterDefinition, flags: Array[bool], action_index: int) -> bool:

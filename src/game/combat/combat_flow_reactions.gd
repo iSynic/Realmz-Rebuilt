@@ -31,7 +31,7 @@ var _context: CombatContext
 func _init(context: CombatContext) -> void:
 	_context = context
 
-func probe_character_retreat(combat: CombatState, characters: Array[CharacterState], actor_id: String) -> CombatRetreatProbe:
+func probe_character_retreat(combat: CombatState, characters: Array[CharacterState], actor_id: String, definitions: Dictionary = {}) -> CombatRetreatProbe:
 	if combat == null or combat.completed or combat.battlefield == null or combat.turns.active_actor_id() != actor_id or not combat.battlefield.actors.has_actor(actor_id):
 		return CombatRetreatProbe.blocked(&"invalid_combat_actor", "The active character is unavailable.")
 	var actor: CharacterState = null
@@ -52,7 +52,7 @@ func probe_character_retreat(combat: CombatState, characters: Array[CharacterSta
 	if nearest_range < 10:
 		return CombatRetreatProbe.blocked(&"enemy_too_close", "Classic Escape requires every enemy to be at least 10 battlefield cells away.", nearest_range)
 	for condition: int in [ConditionRules.HELPLESS, ConditionRules.CONFUSED, ConditionRules.TANGLED, ConditionRules.SLOW]:
-		if actor.conditions.is_active(condition):
+		if ActorEffectiveState.has_character_condition(actor, condition, definitions):
 			return CombatRetreatProbe.blocked(&"retreat_condition_blocked", "This character's current condition prevents Escape.", nearest_range)
 	return CombatRetreatProbe.permitted(nearest_range)
 
@@ -61,7 +61,7 @@ func character_projectile_profile(character: CharacterState, content: RealmzCont
 	if character == null or content == null:
 		return ProjectileAttackProfile.blocked(&"invalid_combat_actor", "A projectile requires an available character and content package.")
 	var combat := state.combat if state != null else null
-	var resolved_equipment := equipment if equipment != null else _context.equipment.combat_equipment(character, content.items.definitions())
+	var resolved_equipment := equipment if equipment != null else _context.equipment.combat_equipment(character, content.items.definitions(), content.status_effects)
 	if not resolved_equipment.valid:
 		return ProjectileAttackProfile.blocked(resolved_equipment.error_code, resolved_equipment.error_message)
 	if resolved_equipment.missile_weapon == null:
@@ -129,7 +129,7 @@ func retreat_character(state: GameState, content: RealmzContent, actor_id: Strin
 	var actor := state.party.character_by_id(actor_id)
 	if actor == null:
 		return CombatFlowResult.failed(&"invalid_combat_actor", "The active character cannot retreat.")
-	var probe: CombatRetreatProbe = probe_character_retreat(combat, state.party.characters(), actor_id) if mode == &"explicit" else probe_edge_retreat(combat, actor_id, destination) if mode == &"edge" else null
+	var probe: CombatRetreatProbe = probe_character_retreat(combat, state.party.characters(), actor_id, content.status_effects) if mode == &"explicit" else probe_edge_retreat(combat, actor_id, destination) if mode == &"edge" else null
 	if probe == null:
 		return CombatFlowResult.failed(&"invalid_retreat_mode", "The retreat route is unavailable.")
 	if not probe.allowed:
@@ -163,18 +163,18 @@ func move_character(state: GameState, content: RealmzContent, actor_id: String, 
 	if combat.turns.active_actor_id() != actor_id:
 		return CombatFlowResult.rejected(&"wrong_combat_actor", "Combat movement actor '%s' does not own the current turn." % actor_id)
 	var actor := state.party.character_by_id(actor_id)
-	if actor == null or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor) or combat.battlefield == null:
+	if actor == null or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor, content.status_effects) or combat.battlefield == null:
 		return CombatFlowResult.failed(&"invalid_combat_actor", "The current combat actor or battlefield is unavailable.")
 	var terrain_set := _context.automation().monster_actions().battle_terrain_set(content, combat.battlefield)
 	if terrain_set == null:
 		return CombatFlowResult.failed(&"missing_battle_terrain", "The active battlefield has no validated Classic terrain catalog.")
 	var origin := combat.battlefield.actors.actor_position(actor_id)
 	var direction := destination - origin
-	var available_movement := actor.maximum_movement if combat.turns.active_turn == null else actor.movement
+	var available_movement := ActorEffectiveState.character_stat(actor, &"maximum_movement", content.status_effects) if combat.turns.active_turn == null else actor.movement
 	var probe := _context.battlefield.probe_step(combat.battlefield, terrain_set, actor_id, direction, available_movement)
 	var contact_target_id := _context.automation().hostile_contact_target_id(state, actor.id, probe.occupant_id) if probe.reason == &"occupied" else ""
-	var friendly_target_id := friendly_collision_target_id(state, actor.id, destination) if probe.reason == &"occupied" else ""
-	var automatic_actor := _context.processing_auto or actor.traitor or actor.conditions.is_active(ConditionRules.ANIMATED)
+	var friendly_target_id := friendly_collision_target_id(state, actor.id, destination, content.status_effects) if probe.reason == &"occupied" else ""
+	var automatic_actor := _context.processing_auto or actor.traitor or ActorEffectiveState.has_character_condition(actor, ConditionRules.ANIMATED, content.status_effects)
 	if not friendly_target_id.is_empty() and friendly_collision_action.is_empty():
 		if automatic_actor:
 			friendly_collision_action = &"swap"
@@ -191,10 +191,10 @@ func move_character(state: GameState, content: RealmzContent, actor_id: String, 
 	if not probe.allowed and contact_target_id.is_empty() and friendly_target_id.is_empty() and probe.reason == &"invalid_direction":
 		return CombatFlowResult.rejected(probe.reason, _movement_failure_message(probe))
 	if not contact_target_id.is_empty() or friendly_collision_action == &"attack":
-		var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+		var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 		if not equipment.valid:
 			return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
-	_context.actions().prepare_character_turn(combat, actor)
+	_context.actions().prepare_character_turn(combat, actor, content.status_effects)
 	var movement_cost := 5 if friendly_collision_action == &"swap" else 3 if not contact_target_id.is_empty() or friendly_collision_action == &"attack" else probe.movement_cost
 	combat.pending_reaction = CombatReactionState.new(CombatReactionState.CHARACTER_MOVE, actor.id, origin, destination, movement_cost)
 	combat.pending_reaction.auto_switch_to_melee = should_auto_switch
@@ -202,7 +202,7 @@ func move_character(state: GameState, content: RealmzContent, actor_id: String, 
 	combat.pending_reaction.friendly_collision_target_id = friendly_target_id
 	var origin_hostiles := _context.automation().hostile_adjacent_ids(state, actor.id)
 	combat.pending_reaction.set_origin_hostiles(origin_hostiles)
-	combat.pending_reaction.set_phase(CombatReactionState.GUARD_BEFORE, guarding_actor_ids(state, origin_hostiles))
+	combat.pending_reaction.set_phase(CombatReactionState.GUARD_BEFORE, guarding_actor_ids(state, origin_hostiles, content.status_effects))
 	var events: Array[DomainEvent] = []
 	var reaction_result := continue_pending_reaction(state, content, rng, events)
 	return _finish_character_movement(state, content, actor.id, reaction_result, rng, events)
@@ -213,7 +213,7 @@ func _resolve_friendly_collision(state: GameState, content: RealmzContent, actio
 	var reaction := combat.pending_reaction if combat != null else null
 	if reaction == null or not reaction.awaits_friendly_collision_choice() or rng == null:
 		return CombatFlowResult.failed(&"invalid_friendly_collision", "No guarded friendly-collision choice is pending.")
-	if friendly_collision_target_id(state, reaction.mover_id, reaction.destination) != reaction.friendly_collision_target_id:
+	if friendly_collision_target_id(state, reaction.mover_id, reaction.destination, content.status_effects) != reaction.friendly_collision_target_id:
 		return CombatFlowResult.failed(&"invalid_friendly_collision", "The adjacent ally is no longer available.")
 	if action == &"cancel":
 		combat.pending_reaction = null
@@ -222,7 +222,7 @@ func _resolve_friendly_collision(state: GameState, content: RealmzContent, actio
 		return CombatFlowResult.failed(&"melee_weapon_mode_required", "Switch to the melee weapon before attacking an adjacent ally.")
 	if action == &"attack":
 		var actor := state.party.character_by_id(reaction.mover_id)
-		var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+		var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 		if not equipment.valid:
 			return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 	if not reaction.select_friendly_collision_action(action):
@@ -243,20 +243,20 @@ func _finish_character_movement(state: GameState, content: RealmzContent, mover_
 		return CombatFlowResult.from_combat(state.combat, events, true)
 	var mover := state.party.character_by_id(mover_id)
 	# Rebuilt handoff correction: Guard charm, confusion or fear cannot return a manual turn.
-	var charmed_active_mover := CombatActivationConditions.automates(combat, mover)
+	var charmed_active_mover := CombatActivationConditions.automates(combat, mover, content.status_effects)
 	if reaction_result == REACTION_MOVER_DEFEATED or charmed_active_mover:
 		return _context.automation().process_monster_turns(state, content, rng, events)
 	return CombatFlowResult.from_combat(state.combat, events, combat.completed)
 
 
-func friendly_collision_target_id(state: GameState, actor_id: String, destination: Vector2i) -> String:
+func friendly_collision_target_id(state: GameState, actor_id: String, destination: Vector2i, definitions: Dictionary = {}) -> String:
 	var combat := state.combat if state != null else null
 	var actor := state.party.character_by_id(actor_id) if state != null else null
-	if combat == null or combat.completed or combat.battlefield == null or actor == null or actor.current_health <= 0 or combat.turns.active_actor_id() != actor_id or actor.traitor and not CombatActivationConditions.accepts_commands(combat, actor):
+	if combat == null or combat.completed or combat.battlefield == null or actor == null or actor.current_health <= 0 or combat.turns.active_actor_id() != actor_id or actor.traitor and not CombatActivationConditions.accepts_commands(combat, actor, definitions):
 		return ""
 	var origin := combat.battlefield.actors.actor_position(actor_id)
 	var direction := destination - origin
-	var movement := actor.maximum_movement if combat.turns.active_turn == null else actor.movement
+	var movement := ActorEffectiveState.character_stat(actor, &"maximum_movement", definitions) if combat.turns.active_turn == null else actor.movement
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1 or movement <= 4:
 		return ""
 	var target_id := combat.battlefield.actors.actor_at(destination, actor_id)
@@ -270,7 +270,7 @@ func friendly_collision_target_id(state: GameState, actor_id: String, destinatio
 
 
 func classic_projectile_uses_point_blank_auto_switch(actor: CharacterState, content: RealmzContent) -> bool:
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipment.valid or equipment.missile_weapon == null:
 		return false
 	var projectile_item := equipment.missile_weapon
@@ -343,7 +343,7 @@ func _continue_guard_before(state: GameState, content: RealmzContent, reaction: 
 	var probe := _context.battlefield.probe_step(state.combat.battlefield, terrain_set, reaction.mover_id, reaction.destination - reaction.origin, actor.movement)
 	if not probe.allowed and probe.reason != &"insufficient_movement":
 		return commit_reaction_move(state, content, reaction, rng, events)
-	reaction.set_phase(CombatReactionState.WITHDRAWAL, withdrawal_hostiles(state, reaction))
+	reaction.set_phase(CombatReactionState.WITHDRAWAL, withdrawal_hostiles(state, reaction, content.status_effects))
 	return REACTION_COMPLETED
 
 
@@ -409,7 +409,7 @@ func commit_reaction_move(state: GameState, content: RealmzContent, reaction: Co
 	var probe := _context.battlefield.probe_step(combat.battlefield, terrain_set, reaction.mover_id, reaction.destination - reaction.origin, movement_available)
 	if not probe.allowed:
 		events.append(DomainEvent.new(&"combat_movement_blocked", {"actorId": reaction.mover_id, "destination": [reaction.destination.x, reaction.destination.y], "reason": String(probe.reason), "source": "classic-after-guard"}))
-		reaction.set_phase(CombatReactionState.GUARD_AFTER, guarding_hostiles(state, reaction.mover_id))
+		reaction.set_phase(CombatReactionState.GUARD_AFTER, guarding_hostiles(state, reaction.mover_id, Vector2i(-1, -1), content.status_effects))
 		return REACTION_COMPLETED
 	if not combat.battlefield.actors.move_actor(reaction.mover_id, reaction.destination):
 		return REACTION_MOVER_DEFEATED
@@ -441,13 +441,13 @@ func commit_reaction_move(state: GameState, content: RealmzContent, reaction: Co
 	if reaction.kind == CombatReactionState.MONSTER_RETREAT and _context.automation().retreating_monster_reached_edge(state, content, reaction.mover_id, reaction.destination, events):
 		reaction.set_phase(CombatReactionState.GUARD_AFTER, [])
 		return REACTION_COMPLETED
-	reaction.set_phase(CombatReactionState.GUARD_AFTER, guarding_hostiles(state, reaction.mover_id))
+	reaction.set_phase(CombatReactionState.GUARD_AFTER, guarding_hostiles(state, reaction.mover_id, Vector2i(-1, -1), content.status_effects))
 	return REACTION_COMPLETED
 
 
 func resolve_reaction_attack(state: GameState, content: RealmzContent, attacker_id: String, reaction: CombatReactionState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
 	var combat := state.combat
-	if not combatant_is_alive(state, attacker_id) or combatant_is_helpless(state, attacker_id):
+	if not combatant_is_alive(state, attacker_id) or combatant_is_helpless(state, attacker_id, content.status_effects):
 		return REACTION_COMPLETED
 	combat.actor_statuses.set_guarding(attacker_id, false)
 	var action: StringName = &"withdrawal" if reaction.phase == CombatReactionState.WITHDRAWAL else &"guard"
@@ -466,14 +466,14 @@ func resolve_character_reaction(state: GameState, content: RealmzContent, attack
 	if combat.turns.active_turn != null:
 		combat.turns.active_turn.classic_physical_active = true
 	combat.turns.invalidate_undo()
-	var equipment := _context.equipment.combat_equipment(attacker, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(attacker, content.items.definitions(), content.status_effects)
 	if not equipment.valid:
 		events.append(DomainEvent.new(&"combat_reaction_failed", {"actorId": attacker.id, "targetId": target_id, "reason": String(equipment.error_code)}))
 		return REACTION_COMPLETED
 	var monster_target := combat.roster.monster_by_id(target_id)
 	if monster_target != null:
 		var definition := content.combat.monster_by_id(monster_target.definition_id)
-		var reaction_resolution := _context.combat.resolve_character_attack(attacker, equipment, monster_target, definition, rng, state.clock.day(), behind, true, combat.dropped_items.can_queue())
+		var reaction_resolution := _context.combat.resolve_character_attack(attacker, equipment, monster_target, definition, rng, state.clock.day(), behind, true, combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 		combat.classic_blank_rounds = 0
 		if reaction_resolution.total_damage() > 0: combat.actor_statuses.mark_attacked(monster_target.id)
 		if reaction_resolution.fumbled and not _context.actions().events().commit_character_fumble(state, content, attacker, equipment, events):
@@ -491,12 +491,12 @@ func resolve_character_reaction(state: GameState, content: RealmzContent, attack
 	var character_target := state.party.character_by_id(target_id)
 	if character_target == null:
 		return REACTION_COMPLETED
-	var target_equipment := _context.equipment.combat_equipment(character_target, content.items.definitions())
+	var target_equipment := _context.equipment.combat_equipment(character_target, content.items.definitions(), content.status_effects)
 	if not target_equipment.valid:
 		events.append(DomainEvent.new(&"combat_reaction_failed", {"actorId": attacker.id, "targetId": target_id, "reason": String(target_equipment.error_code)}))
 		return REACTION_COMPLETED
 	combat.classic_blank_rounds = 0
-	var resolution := _context.combat.resolve_character_attack_character(attacker, equipment, character_target, target_equipment, rng, behind, true, combat.dropped_items.can_queue())
+	var resolution := _context.combat.resolve_character_attack_character(attacker, equipment, character_target, target_equipment, rng, behind, true, combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0: combat.actor_statuses.mark_attacked(character_target.id)
 	if resolution.fumbled and not _context.actions().events().commit_character_fumble(state, content, attacker, equipment, events):
 		events.append(DomainEvent.new(&"combat_fumble_failed", {"actorId": attacker.id, "reason": "invalid-fumble-state"}))
@@ -536,11 +536,11 @@ func _resolve_monster_character_reaction(state: GameState, content: RealmzConten
 	var race := content.characters.race_by_id(target.race_id)
 	var caste := content.characters.caste_by_id(target.caste_id)
 	var charm_bonus := 50 if state.party.conditions.is_active(ConditionRules.PARTY_CHARM_RESISTANCE) else 0
-	var defender_equipment := _context.equipment.combat_equipment(target, content.items.definitions())
-	var defender_luck := defender_equipment.effective_luck if defender_equipment.valid else target.luck
-	var defender_armor := defender_equipment.effective_armor if defender_equipment.valid else target.armor
+	var defender_equipment := _context.equipment.combat_equipment(target, content.items.definitions(), content.status_effects)
+	var defender_luck := defender_equipment.effective_luck if defender_equipment.valid else ActorEffectiveState.character_stat(target, &"luck", content.status_effects)
+	var defender_armor := defender_equipment.effective_armor if defender_equipment.valid else ActorEffectiveState.character_stat(target, &"armor", content.status_effects)
 	var reaction_context := MonsterAttackContext.new(weapon, state.clock.day(), behind, defender_luck, state.party.conditions.is_active(ConditionRules.PARTY_DRAGON_HIDE), defender_armor)
-	var resolution := _context.combat.resolve_monster_attack(attacker, definition, 0, target, race, caste, rng, charm_bonus, reaction_context, true)
+	var resolution := _context.combat.resolve_monster_attack(attacker, definition, 0, target, race, caste, rng, charm_bonus, reaction_context, true, content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		combat.actor_statuses.mark_attacked(target.id)
 	if resolution.fumbled:
@@ -573,7 +573,7 @@ func _resolve_monster_monster_reaction(state: GameState, content: RealmzContent,
 	var combat := state.combat
 	var target_definition := content.combat.monster_by_id(target.definition_id)
 	var context := MonsterAttackContext.new(weapon, state.clock.day(), behind)
-	var resolution := _context.combat.resolve_monster_attack_monster(attacker, definition, 0, target, target_definition, rng, context, true)
+	var resolution := _context.combat.resolve_monster_attack_monster(attacker, definition, 0, target, target_definition, rng, context, true, content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		combat.actor_statuses.mark_attacked(target.id)
 	if resolution.fumbled:
@@ -601,29 +601,29 @@ static func append_reaction_identity(event: DomainEvent, action: StringName, beh
 	event.payload.merge({"action": String(action), "reaction": true, "behind": behind, "automatic": true}, true)
 
 
-func guarding_hostiles(state: GameState, mover_id: String, anchor_override: Vector2i = Vector2i(-1, -1)) -> Array[String]:
+func guarding_hostiles(state: GameState, mover_id: String, anchor_override: Vector2i = Vector2i(-1, -1), definitions: Dictionary = {}) -> Array[String]:
 	var result: Array[String] = []
 	for attacker_id: String in _context.automation().hostile_adjacent_ids(state, mover_id, anchor_override):
-		if state.combat.actor_statuses.is_guarding(attacker_id) and not combatant_is_helpless(state, attacker_id):
+		if state.combat.actor_statuses.is_guarding(attacker_id) and not combatant_is_helpless(state, attacker_id, definitions):
 			result.append(attacker_id)
 	return result
 
 
-func withdrawal_hostiles(state: GameState, reaction: CombatReactionState) -> Array[String]:
+func withdrawal_hostiles(state: GameState, reaction: CombatReactionState, definitions: Dictionary = {}) -> Array[String]:
 	var result: Array[String] = []
-	if combatant_is_invisible(state, reaction.mover_id):
+	if combatant_is_invisible(state, reaction.mover_id, definitions):
 		return result
 	var after := _context.battlefield.adjacent_actor_ids(state.combat.battlefield, reaction.mover_id, reaction.destination)
 	for attacker_id: String in reaction.origin_hostiles():
-		if not after.has(attacker_id) and not combatant_is_helpless(state, attacker_id):
+		if not after.has(attacker_id) and not combatant_is_helpless(state, attacker_id, definitions):
 			result.append(attacker_id)
 	return result
 
 
-func guarding_actor_ids(state: GameState, actor_ids: Array[String]) -> Array[String]:
+func guarding_actor_ids(state: GameState, actor_ids: Array[String], definitions: Dictionary = {}) -> Array[String]:
 	var result: Array[String] = []
 	for actor_id: String in actor_ids:
-		if state.combat.actor_statuses.is_guarding(actor_id) and not combatant_is_helpless(state, actor_id):
+		if state.combat.actor_statuses.is_guarding(actor_id) and not combatant_is_helpless(state, actor_id, definitions):
 			result.append(actor_id)
 	return result
 
@@ -636,20 +636,20 @@ func combatant_is_alive(state: GameState, actor_id: String) -> bool:
 	return monster != null and monster.current_health > 0
 
 
-func combatant_is_helpless(state: GameState, actor_id: String) -> bool:
+func combatant_is_helpless(state: GameState, actor_id: String, definitions: Dictionary = {}) -> bool:
 	var character := state.party.character_by_id(actor_id)
 	if character != null:
-		return character.conditions.is_active(ConditionRules.HELPLESS)
+		return ActorEffectiveState.has_character_condition(character, ConditionRules.HELPLESS, definitions)
 	var monster := state.combat.roster.monster_by_id(actor_id) if state.combat != null else null
-	return monster != null and monster.conditions.is_active(ConditionRules.HELPLESS)
+	return monster != null and ActorEffectiveState.has_monster_condition(monster, ConditionRules.HELPLESS, definitions)
 
 
-func combatant_is_invisible(state: GameState, actor_id: String) -> bool:
+func combatant_is_invisible(state: GameState, actor_id: String, definitions: Dictionary = {}) -> bool:
 	var character := state.party.character_by_id(actor_id)
 	if character != null:
-		return character.conditions.is_active(ConditionRules.INVISIBLE)
+		return ActorEffectiveState.has_character_condition(character, ConditionRules.INVISIBLE, definitions)
 	var monster := state.combat.roster.monster_by_id(actor_id) if state.combat != null else null
-	return monster != null and monster.conditions.is_active(ConditionRules.INVISIBLE)
+	return monster != null and ActorEffectiveState.has_monster_condition(monster, ConditionRules.INVISIBLE, definitions)
 
 
 static func _movement_failure_message(result: BattlefieldStepResult) -> String:

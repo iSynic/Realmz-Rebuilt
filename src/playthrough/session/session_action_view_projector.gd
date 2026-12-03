@@ -199,10 +199,10 @@ static func _populate_learned_spell_actions(context: SessionWorkflowContext, mem
 	# Character-level checks do not depend on the spell or power, so each
 	# field gate runs once per character in the same Classic check order.
 	var gates: Array[InventoryActionProbe] = []
-	var known_spells: Array = []
+	var known_spells: Array[String] = []
 	if blocked_reason.is_empty() and not battle_active:
 		gates = [_field_spell_gate(context, character, false), _make_scroll_gate(context, character), InventoryActionProbe.block("The character does not know that spell.")]
-		known_spells = character.known_spells()
+		known_spells = ActorEffectiveState.character_known_spells(character, context.content.magic, context.content.status_effects)
 	for spell_view: SpellView in member_view.spells:
 		var spell := context.content.magic.spell_by_id(spell_view.id)
 		spell_view.power_levels.clear()
@@ -287,11 +287,12 @@ static func _populate_scroll_actions(context: SessionWorkflowContext, member_vie
 static func _populate_fast_spell_actions(context: SessionWorkflowContext, member_view: CharacterView, character: CharacterState, battle_active: bool) -> void:
 	var combat_options: Array[CombatSpellOptionView] = []
 	var combat_options_prepared := false
+	var known_spells := ActorEffectiveState.character_known_spells(character, context.content.magic, context.content.status_effects)
 	for fast_spell: FastSpellBindingView in member_view.fast_spells:
 		if fast_spell.spell_id.is_empty():
 			continue
 		var bound_spell := context.content.magic.spell_by_id(fast_spell.spell_id)
-		if bound_spell == null or not character.known_spells().has(fast_spell.spell_id):
+		if bound_spell == null or not known_spells.has(fast_spell.spell_id):
 			fast_spell.activation = ActionAvailabilityView.new(&"cast_spell", false, "The stored spell is unavailable to this character.")
 			continue
 		if battle_active:
@@ -389,8 +390,8 @@ static func populate_inventory_item_actions(context: SessionWorkflowContext, res
 			if not context_reason.is_empty():
 				actions.block_all(context_reason)
 				continue
-			var equip_probe := rules.equipment.classic_equip_probe(character, instance, definition, race, caste, party, definitions, BardDaggersRule.category(state.adventure_rules, caste, context.content))
-			var unequip_probe := rules.equipment.classic_unequip_probe(character, instance, definition, definitions)
+			var equip_probe := rules.equipment.classic_equip_probe(character, instance, definition, race, caste, party, definitions, BardDaggersRule.category(state.adventure_rules, caste, context.content), context.content.status_effects)
+			var unequip_probe := rules.equipment.classic_unequip_probe(character, instance, definition, definitions, context.content.status_effects)
 			var drop_probe := rules.inventory.classic_drop_probe(character, instance)
 			var split_probe := rules.inventory.classic_split_probe(character, instance, definition)
 			var join_probe := rules.inventory.classic_join_probe(character, instance, definition)
@@ -472,7 +473,7 @@ static func _apply_inventory_trade_actions(actions: InventoryItemActionsView, co
 static func _inventory_identify_cast(context: SessionWorkflowContext, target: CharacterState) -> Array[String]:
 	for caster: CharacterState in context.state.party.characters():
 		var spells: Array[SpellDefinition] = []
-		for spell_id: String in caster.known_spells():
+		for spell_id: String in ActorEffectiveState.character_known_spells(caster, context.content.magic, context.content.status_effects):
 			var spell := context.content.magic.spell_by_id(spell_id)
 			if spell != null and absi(spell.special) == 48:
 				spells.append(spell)
@@ -547,7 +548,7 @@ static func _scroll_use_probe(context: SessionWorkflowContext, character: Charac
 	var scroll := character.scroll_at(slot_index)
 	if scroll == null or scroll.is_empty() or spell == null or spell.id != scroll.spell_id or scroll.power < 1 or scroll.power > 7:
 		return InventoryActionProbe.block("This scroll slot is empty or invalid.")
-	if character.current_health < 1 or character.conditions.is_active(ConditionRules.ANIMATED):
+	if character.current_health < 1 or ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, context.content.status_effects):
 		return InventoryActionProbe.block("The selected character cannot use a scroll.")
 	if not context.rules.equipment.has_equipped_scroll_case(character, context.content):
 		return InventoryActionProbe.block("Equip the scroll case before using its spells.")
@@ -566,7 +567,7 @@ static func _scroll_discard_probe(context: SessionWorkflowContext, character: Ch
 	var scroll := character.scroll_at(slot_index) if character != null else null
 	if scroll == null or scroll.is_empty() or scroll.spell_id != spell.id or scroll.power < 1 or scroll.power > 7:
 		return InventoryActionProbe.block("This scroll slot is empty or invalid.")
-	if character.current_health < 1 or character.conditions.is_active(ConditionRules.ANIMATED):
+	if character.current_health < 1 or ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, context.content.status_effects):
 		return InventoryActionProbe.block("The selected character cannot use a scroll.")
 	if not context.rules.equipment.has_equipped_scroll_case(character, context.content):
 		return InventoryActionProbe.block("Equip the scroll case before managing its spells.")
@@ -574,7 +575,7 @@ static func _scroll_discard_probe(context: SessionWorkflowContext, character: Ch
 
 
 static func _field_spell_probe(context: SessionWorkflowContext, character: CharacterState, spell: SpellDefinition, power: int, check_affordability: bool = true) -> InventoryActionProbe:
-	if character == null or spell == null or not character.known_spells().has(spell.id):
+	if character == null or spell == null or not ActorEffectiveState.character_known_spells(character, context.content.magic, context.content.status_effects).has(spell.id):
 		return InventoryActionProbe.block("The character does not know that spell.")
 	return _field_spell_power_probe(_field_spell_gate(context, character, check_affordability), character, spell, power, check_affordability)
 
@@ -585,7 +586,7 @@ static func _field_spell_gate(context: SessionWorkflowContext, character: Charac
 	if character.current_health < 1 or check_affordability and character.spell_points < 1:
 		return InventoryActionProbe.block("The character cannot cast in their current state.")
 	for condition: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-		if character.conditions.is_active(condition):
+		if ActorEffectiveState.has_character_condition(character, condition, context.content.status_effects):
 			return InventoryActionProbe.block("The character's current Classic condition prevents spellcasting.")
 	return InventoryActionProbe.permit()
 

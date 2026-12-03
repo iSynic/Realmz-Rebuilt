@@ -36,7 +36,7 @@ static func create(
 	if LayoutPolicy.is_scrolling_text_request(request):
 		return _create_scrolling_text(media)
 	match request.kind:
-		&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"age_update":
+		&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"scenario_number", &"age_update":
 			return _create_narrative_component(request.kind, media, autojournal_enabled)
 		&"character_selection", &"ally_selection", &"treasure_distribution", &"level_up":
 			return _create_party_component(request.kind, game_view, media, compact, treasure_recipient_id, treasure_slot_order, treasure_money_workspace_open)
@@ -153,7 +153,7 @@ static func fast_spell_animation_frames(game_view: GameView, media: ClassicMedia
 
 static func heading_for_kind(kind: StringName) -> String:
 	match kind:
-		&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"complex_encounter": return ""
+		&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"scenario_number", &"complex_encounter": return ""
 		&"age_update": return "Age Update"
 		&"thief_encounter": return "Encounter"
 		&"pick_lock": return "Pick Lock"

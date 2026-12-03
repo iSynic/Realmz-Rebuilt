@@ -88,7 +88,7 @@ func _best_party_spell(state: GameState, content: RealmzContent, actor: Characte
 
 
 func _best_weapon_ability(state: GameState, content: RealmzContent, actor: CharacterState, decision: CombatDecisionContext) -> Dictionary:
-	var equipped := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipped := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipped.valid or equipped.melee_weapon == null: return {}
 	var best: Dictionary = {}
 	var seen: Dictionary = {}
@@ -112,7 +112,7 @@ func _best_weapon_ability(state: GameState, content: RealmzContent, actor: Chara
 func _best_charm(state: GameState, content: RealmzContent, actor: CharacterState, spell: SpellDefinition, power: int) -> Dictionary:
 	var best: Dictionary = {}
 	for target_id: String in _opposed_actor_ids(state, actor):
-		if _target_reflects(state, target_id) or _target_hard_immune(state, content, target_id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
+		if _target_reflects(state, target_id, content.status_effects) or _target_hard_immune(state, content, target_id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
 			continue
 		var score := 780 + _target_health(state, target_id) * 4 - absi(spell.cost * power) * 3
 		best = _prefer(best, {"action": &"cast_spell", "spellId": spell.id, "power": power, "targetId": target_id, "targetIds": [target_id] if spell.target_type == 0 else [], "score": score})
@@ -124,9 +124,9 @@ func _best_polymorph(state: GameState, content: RealmzContent, actor: CharacterS
 		return _best_area(state, content, actor, spell, option, 10, actors_by_cell, area_placement_cache, area_center_cache, -1, true)
 	var best: Dictionary = {}
 	for target: MonsterState in state.combat.roster.monsters():
-		if target.current_health <= 0 or target.classic_traitor == actor.classic_traitor or not state.combat.battlefield.actors.has_actor(target.id) or _target_reflects(state, target.id) or _target_hard_immune(state, content, target.id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target.id, spell, option.power):
+		if target.current_health <= 0 or target.classic_traitor == actor.classic_traitor or not state.combat.battlefield.actors.has_actor(target.id) or _target_reflects(state, target.id, content.status_effects) or _target_hard_immune(state, content, target.id, spell) or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target.id, spell, option.power):
 			continue
-		best = _prefer(best, {"action": &"cast_spell", "spellId": spell.id, "power": option.power, "targetId": target.id, "score": 440 + target.hit_dice * 20 + target.current_health - option.cost * 3})
+		best = _prefer(best, {"action": &"cast_spell", "spellId": spell.id, "power": option.power, "targetId": target.id, "score": 440 + ActorEffectiveState.monster_stat(target, &"hit_dice", content.status_effects) * 20 + target.current_health - option.cost * 3})
 	return best
 
 
@@ -233,8 +233,8 @@ func _best_condition_effect(state: GameState, content: RealmzContent, actor: Cha
 	for target_id: String in candidate_ids:
 		var character := state.party.character_by_id(target_id)
 		var monster := state.combat.roster.monster_by_id(target_id)
-		var conditions := character.conditions if character != null else monster.conditions if monster != null else null
-		if conditions == null or conditions.value(condition_index) != 0 or spell.target_type not in [9, 10, 12] and target_id != actor.id and _target_reflects(state, target_id):
+		var current_val := ActorEffectiveState.character_condition_value(character, condition_index, content.status_effects) if character != null else ActorEffectiveState.monster_condition_value(monster, condition_index, content.status_effects) if monster != null else -1
+		if (character == null and monster == null) or current_val != 0 or spell.target_type not in [9, 10, 12] and target_id != actor.id and _target_reflects(state, target_id, content.status_effects):
 			continue
 		candidates.append(target_id)
 	if candidates.is_empty():
@@ -266,7 +266,7 @@ func _best_heal(state: GameState, content: RealmzContent, actor: CharacterState,
 	var best: Dictionary = {}
 	for target_id: String in _friendly_actor_ids(state, actor):
 		var health := _target_health(state, target_id)
-		var maximum := _target_maximum_health(state, target_id)
+		var maximum := _target_maximum_health(state, target_id, content.status_effects)
 		var benefit := mini(maximum - health, expected_spell_effect(spell, power))
 		if health <= 0 or benefit <= 0:
 			continue
@@ -290,11 +290,12 @@ func _probe_source_targets(state: GameState, content: RealmzContent, actor_id: S
 func _best_spell_point_restore(state: GameState, content: RealmzContent, actor: CharacterState, spell: SpellDefinition, power: int, pays_spell_points: bool) -> Dictionary:
 	var best: Dictionary = {}
 	for target_id: String in _friendly_actor_ids(state, actor):
-		if spell.target_type == 5 and target_id != actor.id or _target_missing_spell_points(state, target_id) <= 0 or target_id != actor.id and _target_reflects(state, target_id) or pays_spell_points and target_id == actor.id and _self_restore_is_net_loss(spell, power):
+		var missing_sp := _target_missing_spell_points(state, target_id, content.status_effects)
+		if spell.target_type == 5 and target_id != actor.id or missing_sp <= 0 or target_id != actor.id and _target_reflects(state, target_id, content.status_effects) or pays_spell_points and target_id == actor.id and _self_restore_is_net_loss(spell, power):
 			continue
 		if not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
 			continue
-		var score := 620 + mini(_target_missing_spell_points(state, target_id), expected_spell_effect(spell, power)) * 5 + _target_missing_spell_points(state, target_id) - absi(spell.cost * power) * 3
+		var score := 620 + mini(missing_sp, expected_spell_effect(spell, power)) * 5 + missing_sp - absi(spell.cost * power) * 3
 		best = _prefer(best, {"action": &"cast_spell", "spellId": spell.id, "power": power, "targetId": target_id, "score": score})
 	return best
 
@@ -307,7 +308,7 @@ func _best_spell_point_drain(state: GameState, content: RealmzContent, actor: Ch
 		return _best_party_spell_point_drain_ray(state, content, actor, spell, power, expected, ray_actor_cache)
 	var candidates: Array[String] = []
 	for target_id: String in _opposed_actor_ids(state, actor):
-		if _target_spell_points(state, target_id) > 0 and not _target_reflects(state, target_id) and not _target_hard_immune(state, content, target_id, spell) and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
+		if _target_spell_points(state, target_id) > 0 and not _target_reflects(state, target_id, content.status_effects) and not _target_hard_immune(state, content, target_id, spell) and _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
 			candidates.append(target_id)
 	candidates.sort_custom(func(left: String, right: String) -> bool: return _target_spell_points(state, left) > _target_spell_points(state, right) or (_target_spell_points(state, left) == _target_spell_points(state, right) and left < right))
 	if candidates.is_empty():
@@ -413,9 +414,9 @@ func _best_area(state: GameState, content: RealmzContent, actor: CharacterState,
 						continue
 					if _actor_is_friendly(state, actor, target_id):
 						harms_friend = true
-					elif _target_reflects(state, target_id):
+					elif _target_reflects(state, target_id, content.status_effects):
 						harms_friend = true
-					elif not _target_hard_immune(state, content, target_id, spell) and (condition_index < 0 or _target_condition_value(state, target_id, condition_index) == 0):
+					elif not _target_hard_immune(state, content, target_id, spell) and (condition_index < 0 or _target_condition_value(state, target_id, condition_index, content.status_effects) == 0):
 						hostile_ids[target_id] = true
 				if not harms_friend and not hostile_ids.is_empty():
 					placements.append({"center": center, "hostileCount": hostile_ids.size()})
@@ -448,9 +449,7 @@ func _area_candidate_centers(state: GameState, content: RealmzContent, actor: Ch
 func _hostile_spell_targets(state: GameState, content: RealmzContent, actor: CharacterState, spell: SpellDefinition, power: int) -> Array[String]:
 	var result: Array[String] = []
 	for target_id: String in _opposed_actor_ids(state, actor):
-		var target_character := state.party.character_by_id(target_id)
-		var target_monster := state.combat.roster.monster_by_id(target_id)
-		if _target_hard_immune(state, content, target_id, spell) or (target_character != null and target_character.conditions.is_active(ConditionRules.REFLECTING_SPELLS)) or (target_monster != null and target_monster.conditions.is_active(ConditionRules.REFLECTING_SPELLS)):
+		if _target_hard_immune(state, content, target_id, spell) or _target_reflects(state, target_id, content.status_effects):
 			continue
 		if _context.magic_flow().selection().spell_actor_target_is_valid(state, content, actor.id, target_id, spell, power):
 			result.append(target_id)
@@ -461,7 +460,7 @@ func _hostile_spell_targets(state: GameState, content: RealmzContent, actor: Cha
 func _best_projectile(state: GameState, content: RealmzContent, actor: CharacterState) -> Dictionary:
 	if actor.attacks_remaining < 2:
 		return {}
-	var profile := _context.reactions().character_projectile_profile(actor, content, _context.equipment.combat_equipment(actor, content.items.definitions()), state)
+	var profile := _context.reactions().character_projectile_profile(actor, content, _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects), state)
 	if profile == null or not profile.available:
 		if profile != null and profile.error_code == &"projectile_power_roll_required":
 			for target_id: String in _opposed_actor_ids(state, actor):

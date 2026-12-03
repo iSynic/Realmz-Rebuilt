@@ -39,14 +39,14 @@ static func inventory_identify_probe(context: SessionWorkflowContext, target_id:
 	var spell := context.content.magic.spell_by_id(spell_id)
 	if target == null or target.inventory().is_empty():
 		return InventoryActionProbe.block("The selected character carries no items.")
-	if caster == null or spell == null or absi(spell.special) != 48 or not caster.known_spells().has(spell.id) or caster.spellcaster_type < 1:
+	if caster == null or spell == null or absi(spell.special) != 48 or not ActorEffectiveState.character_known_spells(caster, context.content.magic, context.content.status_effects).has(spell.id) or caster.spellcaster_type < 1:
 		return InventoryActionProbe.block("No party member knows Identify Objects.")
 	if context.state.character_spellcasting_blocked:
 		return InventoryActionProbe.block("Classic scenario state currently blocks character spellcasting.")
 	if caster.current_health < 1 or caster.spell_points < 25:
 		return InventoryActionProbe.block("No living Identify caster has 25 spell points.")
 	for condition: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-		if caster.conditions.is_active(condition):
+		if ActorEffectiveState.has_character_condition(caster, condition, context.content.status_effects):
 			return InventoryActionProbe.block("The Identify caster's current condition prevents spellcasting.")
 	return InventoryActionProbe.permit()
 
@@ -95,6 +95,12 @@ static func door_item_probe(context: SessionWorkflowContext, character: Characte
 
 
 static func field_item_use_probe(context: SessionWorkflowContext, character: CharacterState, instance: ItemInstance, item: ItemDefinition) -> InventoryActionProbe:
+	if context.content.has_rule_hooks_capability and item != null and item.script_hooks.has("onUse"):
+		if character == null or instance == null or character.current_health < 1 or ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, context.content.status_effects):
+			return InventoryActionProbe.block("The selected character cannot use that item right now.")
+		if item.initial_charges > 0 and instance.charges == 0:
+			return InventoryActionProbe.block("This item has no charges remaining.")
+		return InventoryActionProbe.permit()
 	if is_classic_door_item(item):
 		return door_item_probe(context, character, instance, item, false)
 	return field_spell_item_probe(context, character, instance, item, context.content.magic.spell_by_classic_id(item.special_2) if item != null else null)

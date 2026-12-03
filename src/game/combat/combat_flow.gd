@@ -37,6 +37,10 @@ func _init(rules: RealmzRules) -> void:
 	view_probes = CombatFlowViewProbes.new(actions, reactions, magic)
 
 
+func set_hook_port(port: RuleHookPort) -> void:
+	_context.hooks = port if port != null else RuleHookPort.new()
+
+
 func start_battle(state: GameState, content: RealmzContent, battle: BattleDefinition, rng: RealmzRng, surprise: int = 0, participant_character_ids: Array[String] = []) -> CombatFlowResult:
 	return battle_setup.start(state, content, battle, rng, surprise, participant_character_ids)
 
@@ -72,28 +76,44 @@ func cause_active_fumble(state: GameState, content: RealmzContent, actor_id: Str
 
 
 func use_spell_item(state: GameState, content: RealmzContent, caster_id: String, target_id: String, instance_id: String, rng: RealmzRng, target_coordinate: Vector2i = INVALID_COORDINATE, rotation: int = 0, target_ids: Array[String] = [], target_coordinates: Array[Vector2i] = []) -> CombatFlowResult:
-	if CombatCastResources.pending(state) != null:
-		var body := _cast_body(&"use_item", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
-		body.item_instance_id = instance_id
-		return targeting.confirm(state, content, body, rng)
-	return magic.use_spell_item(state, content, caster_id, target_id, instance_id, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	return _with_magic_hooks(state, content, func() -> CombatFlowResult:
+		if CombatCastResources.pending(state) != null:
+			var body := _cast_body(&"use_item", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
+			body.item_instance_id = instance_id
+			return targeting.confirm(state, content, body, rng)
+		return magic.use_spell_item(state, content, caster_id, target_id, instance_id, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	)
 
 
 func cast_spell(state: GameState, content: RealmzContent, caster_id: String, target_id: String, spell_id: String, power_level: int, rng: RealmzRng, target_coordinate: Vector2i = INVALID_COORDINATE, rotation: int = 0, target_ids: Array[String] = [], target_coordinates: Array[Vector2i] = []) -> CombatFlowResult:
-	if CombatCastResources.pending(state) != null:
-		var body := _cast_body(&"cast_spell", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
-		body.spell_id = spell_id
-		body.power = power_level
-		return targeting.confirm(state, content, body, rng)
-	return magic.cast_spell(state, content, caster_id, target_id, spell_id, power_level, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	return _with_magic_hooks(state, content, func() -> CombatFlowResult:
+		if CombatCastResources.pending(state) != null:
+			var body := _cast_body(&"cast_spell", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
+			body.spell_id = spell_id
+			body.power = power_level
+			return targeting.confirm(state, content, body, rng)
+		return magic.cast_spell(state, content, caster_id, target_id, spell_id, power_level, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	)
 
 
 func use_combat_scroll(state: GameState, content: RealmzContent, caster_id: String, scroll_slot: int, target_id: String, rng: RealmzRng, target_coordinate: Vector2i = INVALID_COORDINATE, rotation: int = 0, target_ids: Array[String] = [], target_coordinates: Array[Vector2i] = []) -> CombatFlowResult:
-	if CombatCastResources.pending(state) != null:
-		var body := _cast_body(&"use_scroll", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
-		body.scroll_slot = scroll_slot
-		return targeting.confirm(state, content, body, rng)
-	return magic.use_combat_scroll(state, content, caster_id, scroll_slot, target_id, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	return _with_magic_hooks(state, content, func() -> CombatFlowResult:
+		if CombatCastResources.pending(state) != null:
+			var body := _cast_body(&"use_scroll", caster_id, target_id, target_coordinate, rotation, target_ids, target_coordinates)
+			body.scroll_slot = scroll_slot
+			return targeting.confirm(state, content, body, rng)
+		return magic.use_combat_scroll(state, content, caster_id, scroll_slot, target_id, rng, target_coordinate, rotation, target_ids, target_coordinates)
+	)
+
+
+func _with_magic_hooks(state: GameState, content: RealmzContent, work: Callable) -> CombatFlowResult:
+	var hook_events: Array[DomainEvent] = []
+	var prev_hooks := _context.magic.set_hook_context(RuleHookContext.active(state, content, _context.hooks, hook_events))
+	var result: CombatFlowResult = work.call()
+	_context.magic.set_hook_context(prev_hooks)
+	if result != null and not hook_events.is_empty():
+		result.events.append_array(hook_events)
+	return result
 
 
 static func _cast_body(action: StringName, actor_id: String, target_id: String, coordinate: Vector2i, rotation: int, target_ids: Array[String], coordinates: Array[Vector2i]) -> InteractionResponse.CombatBody:

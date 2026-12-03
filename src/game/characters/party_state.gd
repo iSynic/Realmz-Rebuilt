@@ -11,6 +11,7 @@ var banked_wealth: WealthState
 var fatigue: int = 4
 var conditions: ConditionSet
 var _allies: Array[MonsterState] = []
+var reserve_companions: Array[CompanionRecord] = []
 var _storage: Array[ItemInstance] = []
 var _equipment_storage: Dictionary = {}
 var _equipment_wealth: WealthState
@@ -124,6 +125,15 @@ func remove_allies_by_definition(definition_id: String, maximum: int = 0) -> int
 	return removed
 
 
+func companion_by_id(companion_id: String) -> CompanionRecord:
+	if companion_id.is_empty():
+		return null
+	for record: CompanionRecord in reserve_companions:
+		if record != null and record.companion_id == companion_id:
+			return record
+	return null
+
+
 func storage() -> Array[ItemInstance]:
 	return _storage.duplicate()
 
@@ -190,7 +200,7 @@ func to_data() -> Dictionary:
 		for item: ItemInstance in _equipment_storage[character_id]:
 			item_data.append(item.to_data())
 		equipment_data[character_id] = item_data
-	return {
+	var result := {
 		"mapId": map_id,
 		"x": coordinate.x,
 		"y": coordinate.y,
@@ -205,6 +215,13 @@ func to_data() -> Dictionary:
 		"equipmentStorage": equipment_data,
 		"equipmentWealth": _equipment_wealth.to_data(),
 	}
+	if not reserve_companions.is_empty():
+		var companion_data: Array[Dictionary] = []
+		for record: CompanionRecord in reserve_companions:
+			if record != null:
+				companion_data.append(record.to_data())
+		result["reserveCompanions"] = companion_data
+	return result
 
 
 static func from_data(data: Variant) -> PartyState:
@@ -226,6 +243,9 @@ static func from_data(data: Variant) -> PartyState:
 	if not _restore_extended_state(result, data):
 		return null
 	if data.has("equipmentStorageActive") and not _restore_equipment_storage(result, data):
+		return null
+	var dict: Dictionary = data
+	if dict.has("reserveCompanions") and not _restore_reserve_companions(result, dict["reserveCompanions"]):
 		return null
 	return result if result.has_unique_item_ownership() else null
 
@@ -311,6 +331,24 @@ static func _restore_equipment_storage(result: PartyState, data: Dictionary) -> 
 	result.equipment_storage_active = data["equipmentStorageActive"]
 	result._equipment_storage = equipment_storage
 	result._equipment_wealth = equipment_wealth
+	return true
+
+
+static func _restore_reserve_companions(result: PartyState, value: Variant) -> bool:
+	if not value is Array:
+		return false
+	var entries: Array = value
+	if entries.size() > CompanionRecord.MAX_COMPANIONS:
+		return false
+	var loaded: Array[CompanionRecord] = []
+	var seen: Dictionary = {}
+	for entry: Variant in entries:
+		var record := CompanionRecord.from_data(entry)
+		if record == null or seen.has(record.companion_id):
+			return false
+		seen[record.companion_id] = true
+		loaded.append(record)
+	result.reserve_companions = loaded
 	return true
 
 

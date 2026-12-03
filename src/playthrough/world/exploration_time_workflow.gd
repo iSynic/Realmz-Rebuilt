@@ -123,10 +123,11 @@ static func complete_heal(context: SessionWorkflowContext, preceding_events: Arr
 		if not _eligible_field_healer(context, healer):
 			continue
 		for target: CharacterState in context.state.party.characters():
-			if target.current_health >= target.maximum_health or target.current_health <= -10 or target.conditions.is_active(ConditionRules.TURNED_TO_STONE) or healer.spell_points < 10:
+			var target_max_hp := ActorEffectiveState.character_stat(target, &"maximum_health", context.content.status_effects)
+			if target.current_health >= target_max_hp or target.current_health <= -10 or ActorEffectiveState.has_character_condition(target, ConditionRules.TURNED_TO_STONE, context.content.status_effects) or healer.spell_points < 10:
 				continue
 			healer.spell_points -= 10
-			var amount := mini(context.rng.draw(8, StringName("exploration.heal.%s.%s" % [healer.id, target.id])), target.maximum_health - target.current_health)
+			var amount := mini(context.rng.draw(8, StringName("exploration.heal.%s.%s" % [healer.id, target.id])), target_max_hp - target.current_health)
 			target.current_health += amount
 			events.append(DomainEvent.new(&"spell_points_spent", {"characterId": healer.id, "amount": 10, "source": "classic-heal"}))
 			events.append(DomainEvent.new(&"health_recovered", {"characterId": target.id, "amount": amount, "source": "classic-heal"}))
@@ -144,9 +145,9 @@ static func _eligible_field_healer(context: SessionWorkflowContext, character: C
 	if character == null or character.spellcaster_type not in [1, 2] or character.current_health < 1 or character.spell_points < 10 or context.state.character_spellcasting_blocked:
 		return false
 	for condition_index: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-		if character.conditions.is_active(condition_index):
+		if ActorEffectiveState.has_character_condition(character, condition_index, context.content.status_effects):
 			return false
-	for spell_id: String in character.known_spells():
+	for spell_id: String in ActorEffectiveState.character_known_spells(character, context.content.magic, context.content.status_effects):
 		var spell := context.content.magic.spell_by_id(spell_id)
 		if spell != null and absi(spell.special) == 57:
 			return true

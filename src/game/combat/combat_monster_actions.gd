@@ -65,7 +65,7 @@ func process_projectile(state: GameState, content: RealmzContent, monster: Monst
 	active_turn.classic_physical_active = true
 	combat.actor_statuses.set_guarding(monster.id, false)
 	combat.classic_blank_rounds = 0
-	var resolution := _context.magic.resolve_monster_projectile(monster, projectile_item, target, projectile_spell, 1, rng)
+	var resolution := _resolve_projectile_with_hooks(state, content, monster, projectile_item, target, projectile_spell, rng, events)
 	if resolution == null:
 		events.append(DomainEvent.new(&"combat_monster_action_unavailable", {"actorId": monster.id, "action": "missile", "reason": "projectile-resolution-failed", "source": "classic"}))
 		return MONSTER_ATTACK_FAILED
@@ -85,6 +85,13 @@ func process_projectile(state: GameState, content: RealmzContent, monster: Monst
 	_context.actions().mark_character_bleeding(state, target, resolution.target_defeated)
 	_context.automation().remove_defeated_position(combat, target.id, resolution.target_defeated)
 	return MONSTER_ATTACK_COMPLETED
+
+
+func _resolve_projectile_with_hooks(state: GameState, content: RealmzContent, monster: MonsterState, item: ItemDefinition, target: CharacterState, spell: SpellDefinition, rng: RealmzRng, events: Array[DomainEvent]) -> ProjectileResolution:
+	var prev_hooks := _context.magic.set_hook_context(RuleHookContext.active(state, content, _context.hooks, events))
+	var resolution := _context.magic.resolve_monster_projectile(monster, item, target, spell, 1, rng, content.status_effects)
+	_context.magic.set_hook_context(prev_hooks)
+	return resolution
 
 
 func select_adjacent_target(state: GameState, monster: MonsterState, _rng: RealmzRng) -> String:
@@ -169,18 +176,19 @@ static func battle_terrain_set(content: RealmzContent, battlefield: BattlefieldS
 	return null if map == null else content.world.battle_terrain_set_by_id(map.battle_terrain_set_id)
 
 
-static func movement_allowance(monster: MonsterState, definition: MonsterDefinition) -> int:
+static func movement_allowance(monster: MonsterState, definition: MonsterDefinition, definitions: Dictionary = {}) -> int:
 	var movement := definition.movement_max
-	var tangled := monster.conditions.value(ConditionRules.TANGLED)
+	var tangled := ActorEffectiveState.monster_condition_value(monster, ConditionRules.TANGLED, definitions)
 	if tangled != 0: movement -= tangled
-	if monster.conditions.is_active(ConditionRules.SLOW): movement = int(float(movement) / 2.0)
-	if monster.conditions.is_active(ConditionRules.SPEEDY): movement *= 2
+	if ActorEffectiveState.has_monster_condition(monster, ConditionRules.SLOW, definitions): movement = int(float(movement) / 2.0)
+	if ActorEffectiveState.has_monster_condition(monster, ConditionRules.SPEEDY, definitions): movement *= 2
 	return maxi(0, movement)
 
 
-static func attack_limit(monster: MonsterState, definition: MonsterDefinition) -> int:
-	var authored := mini(maxi(0, definition.attack_count), definition.attacks().size())
-	return authored + 2 if authored > 0 and monster.conditions.is_active(ConditionRules.SPEEDY) else authored
+static func attack_limit(monster: MonsterState, definition: MonsterDefinition, definitions: Dictionary = {}) -> int:
+	var profile := ActorEffectiveState.monster_attack_profile(monster, definition, null, 0, definitions)
+	var authored := profile.attack_count if profile.uses_form_override else mini(maxi(0, definition.attack_count), definition.attacks().size())
+	return authored + 2 if authored > 0 and ActorEffectiveState.has_monster_condition(monster, ConditionRules.SPEEDY, definitions) else authored
 
 
 static func retreat_reached_edge(state: GameState, content: RealmzContent, monster_id: String, destination: Vector2i, events: Array[DomainEvent]) -> bool:

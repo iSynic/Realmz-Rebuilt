@@ -17,7 +17,13 @@ var armor: int
 var magic_resistance: int
 var required_weapon: int
 var magic_to_hit: int
-var traitor: bool
+## Classic's signed `traiter` byte: 0 is the party's side and each nonzero value
+## is its own hostile team, so teams 1 and 2 fight each other (Castle getrange.c,
+## checkforenemy.c). `traitor` is the derived party split.
+var classic_traitor: int = 0
+var traitor: bool:
+	get: return classic_traitor != 0
+	set(value): classic_traitor = 1 if value else 0
 var size: int
 var attack_count: int
 var magic_attack_count: int
@@ -34,6 +40,7 @@ var spell_points: int
 var experience: int
 var death_macro: int
 var native_complete_record: bool = false
+var script_hooks: Dictionary = {}
 var _type_flags: Array[int]
 var _saves: Array[int]
 var _spell_immunities: Array[int]

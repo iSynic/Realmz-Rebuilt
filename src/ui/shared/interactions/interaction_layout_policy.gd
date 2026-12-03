@@ -72,7 +72,7 @@ static func floating_choice_rect(stage_rect: Rect2, textbox_rect: Rect2, minimum
 
 
 static func uses_textbox_region(request: InteractionRequest, passive_text: bool = false) -> bool:
-	return passive_text or request != null and not uses_classic_click_modal(request) and not is_player_map_request(request) and not is_scrolling_text_request(request) and request.kind in [&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"character_selection", &"complex_encounter", &"combat_action"]
+	return passive_text or request != null and not uses_classic_click_modal(request) and not is_player_map_request(request) and not is_scrolling_text_request(request) and request.kind in [&"acknowledge", &"yes_no", &"encounter_choice", &"scenario_choice", &"scenario_number", &"character_selection", &"complex_encounter", &"combat_action"]
 
 
 static func uses_classic_click_modal(request: InteractionRequest) -> bool:
@@ -122,7 +122,7 @@ static func combat_command_scale(combat_rect: Rect2) -> float:
 
 
 static func uses_floating_choice_modal(request: InteractionRequest) -> bool:
-	return request != null and request.kind in [InteractionRequest.YES_NO, InteractionRequest.ENCOUNTER_CHOICE, InteractionRequest.INDEXED_CHOICE]
+	return request != null and request.kind in [InteractionRequest.YES_NO, InteractionRequest.ENCOUNTER_CHOICE, InteractionRequest.INDEXED_CHOICE, InteractionRequest.NUMBER_INPUT]
 
 
 static func uses_full_stage_region(request: InteractionRequest) -> bool:

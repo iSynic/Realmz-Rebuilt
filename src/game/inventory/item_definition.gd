@@ -3,6 +3,8 @@
 class_name ItemDefinition
 extends RefCounted
 
+const UNNAMED := "Unknown item"
+
 const UNIDENTIFIED_ICON_RANGES := [
 	Vector3i(1, 10, 2),
 	Vector3i(12, 19, 12),
@@ -71,14 +73,21 @@ var special_4: int
 var special_5: int
 var weight_per_charge: int
 var drop_on_empty: bool
+var script_hooks: Dictionary = {}
 
 
-func _init(definition_id: String, native_id: int, display_name: String, unknown_name: String = "Unknown item", item_description: String = "") -> void:
+func _init(definition_id: String, native_id: int, display_name: String, unknown_name: String = UNNAMED, item_description: String = "") -> void:
 	id = definition_id
 	classic_id = native_id
 	name = display_name
 	unidentified_name = unknown_name
 	description = item_description
+
+
+## True for a scenario row nobody authored: no name, no type and no icon. A fresh
+## scenario leaves most of its 800-899 rows this way, including ones castes start with.
+func is_unauthored() -> bool:
+	return item_type == 0 and icon_id == 0 and name == UNNAMED and unidentified_name == UNNAMED
 
 
 func instance_weight(charge_count: int) -> int:

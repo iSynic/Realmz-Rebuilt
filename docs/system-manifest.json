@@ -90,6 +90,8 @@
       "entryPoints": [
         "src/game/characters",
         "src/game/characters/caste_definition.gd",
+        "src/game/characters/companion_record.gd",
+        "src/game/characters/companion_rules.gd",
         "src/game/characters/party_state.gd",
         "src/game/characters/requests",
         "src/playthrough/characters",
@@ -101,6 +103,8 @@
         "CharacterStateCodec",
         "CharacterDraftState",
         "CharacterRules",
+        "CompanionRecord",
+        "CompanionRules",
         "CharacterView",
         "CharacterMetricView",
         "CharacterAgeBandView",
@@ -149,6 +153,13 @@
         "src/game/shared",
         "src/game/shared/game_state.gd",
         "src/game/shared/condition_set.gd",
+        "src/game/shared/status_effect_definition.gd",
+        "src/game/shared/active_status_effect.gd",
+        "src/game/shared/actor_attack_profile.gd",
+        "src/game/shared/actor_effective_state.gd",
+        "src/game/shared/rule_hook_port.gd",
+        "src/game/shared/rule_hook_context.gd",
+        "src/game/shared/status_effect_rules.gd",
         "src/game/shared/random/realmz_rng.gd",
         "src/game/shared/realmz_arithmetic.gd",
         "src/game/shared/domain_event.gd",
@@ -162,6 +173,13 @@
       "publicInterfaces": [
         "GameState",
         "ConditionSet",
+        "StatusEffectDefinition",
+        "ActiveStatusEffect",
+        "ActorAttackProfile",
+        "ActorEffectiveState",
+        "RuleHookPort",
+        "RuleHookContext",
+        "StatusEffectRules",
         "RealmzRng",
         "RealmzRngState",
         "ScriptedRng",
@@ -407,7 +425,9 @@
         "src/game/scenario/README.md",
         "src/playthrough/scenario",
         "src/playthrough/scenario/session_scenario_coordinator.gd",
-        "src/playthrough/scenario/scenario_application_hook_workflow.gd"
+        "src/playthrough/scenario/scenario_application_hook_workflow.gd",
+        "src/playthrough/scenario/safe_hook_continuation_body.gd",
+        "src/playthrough/scenario/session_safe_hook_workflow.gd"
       ],
       "publicInterfaces": [
         "RealmzContent",
@@ -431,6 +451,8 @@
         "ScenarioApplicationHookWorkflow",
         "ScenarioContinuations",
         "ScenarioApplicationContinuationBody",
+        "SafeHookContinuationBody",
+        "SessionSafeHookWorkflow",
         "ComplexEncounterRequestBody",
         "PickLockRequestBody",
         "ThiefEncounterRequestBody"
@@ -448,6 +470,7 @@
       "guide": "docs/features/combat.md",
       "entryPoints": [
         "src/game/combat/combat_flow.gd",
+        "src/game/combat/combat_companion_lifecycle.gd",
         "src/game/combat/combat_battle_setup.gd",
         "src/game/combat/combat_round_boundary.gd",
         "src/game/combat/combat_flow_magic.gd",
@@ -471,6 +494,7 @@
         "MonsterDefinition",
         "MonsterAttackDefinition",
         "CombatFlow",
+        "CombatCompanionLifecycle",
         "CombatTargetingWorkflow",
         "CombatCastResources",
         "CombatCastSelection",
@@ -606,6 +630,9 @@
         "src/scenarios/classic/operations/classic_control_flow_operations.gd",
         "src/scenarios/classic/operations/classic_reward_state.gd",
         "src/scenarios/runtime/realmz_runtime_api.gd",
+        "src/scenarios/runtime/scenario_phase3_capabilities.gd",
+        "src/scenarios/runtime/scenario_companion_capabilities.gd",
+        "src/scenarios/runtime/scenario_rule_hook_dispatcher.gd",
         "src/scenarios/runtime/scenario_execution_context.gd",
         "src/scenarios/runtime/scenario_execution_context_codec.gd",
         "src/scenarios/runtime/scenario_runtime_continuation.gd",
@@ -627,6 +654,10 @@
         "ClassicRewardState",
         "ScenarioVm",
         "RealmzRuntimeApi",
+        "ScenarioPhase3Capabilities",
+        "ScenarioCompanionCapabilities",
+        "ScenarioCompanionPickContinuationBody",
+        "ScenarioRuleHookDispatcher",
         "ScenarioExecutionContext",
         "ScenarioExecutionContextCodec",
         "ScenarioRuntimeContinuation",
@@ -656,6 +687,8 @@
       "guide": "docs/features/packages.md",
       "entryPoints": [
         "src/storage/packages/package_repository.gd",
+        "src/storage/packages/package_status_effect_decoder.gd",
+        "src/storage/packages/package_hook_validator.gd",
         "src/storage/packages/canonical_json.gd",
         "src/storage/packages/bundled_campaigns"
       ],
@@ -668,7 +701,9 @@
         "PackageClassicRecordBinding",
         "PackageClassicPlayerMapBinding",
         "PackageClassicRuleSelectionDecoder",
-        "PackageClassicRuleSelectionBinding"
+        "PackageClassicRuleSelectionBinding",
+        "PackageStatusEffectDecoder",
+        "PackageHookValidator"
       ],
       "tests": [
         "tests/infrastructure/test_package_repository.gd",

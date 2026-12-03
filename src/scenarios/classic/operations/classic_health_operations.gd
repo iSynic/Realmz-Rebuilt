@@ -54,8 +54,8 @@ static func _continue(content: RealmzContent, state: GameState, rng: RealmzRng, 
 		var roll := rng.draw_between_classic(extra_code[1], extra_code[2], &"classic.health-effect")
 		var amount := extra_code[0] * roll
 		var previous := character.current_health
-		if not character.conditions.is_active(ConditionRules.TURNED_TO_STONE) and character.current_health > -10:
-			character.current_health = mini(character.maximum_health, maxi(-10, character.current_health + amount))
+		if not ActorEffectiveState.has_character_condition(character, ConditionRules.TURNED_TO_STONE, content.status_effects) and character.current_health > -10:
+			character.current_health = mini(ActorEffectiveState.character_stat(character, &"maximum_health", content.status_effects), maxi(-10, character.current_health + amount))
 		hits.append({"characterId": character.id, "previousHealth": previous, "health": character.current_health, "amount": character.current_health - previous})
 		events.append(DomainEvent.new(&"character_effect_requested", {"characterId": character.id, "resourceType": "cicn", "firstResourceId": 12112, "frameCount": 8, "source": "classic-opcode-15"}))
 		if state.party.characters().all(func(member: CharacterState) -> bool: return member.current_health <= 0):

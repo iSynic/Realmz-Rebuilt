@@ -80,13 +80,19 @@ func request_shop_definition(shop: ShopDefinition, request_id: String, accept_ra
 func request_available_temple(request_id: String) -> ScenarioRuntimeOperationResult:
 	if not _game_state.location_services.temple_available:
 		return ScenarioRuntimeOperationResult.failed(&"temple_unavailable", "No Classic temple is available at this location.")
+	return request_temple_definition(_game_state.location_services.temple_cost_percent, request_id)
+
+
+func request_temple_definition(cost_percent: int, request_id: String) -> ScenarioRuntimeOperationResult:
+	var characters := _game_state.party.characters()
+	if characters.is_empty():
+		return ScenarioRuntimeOperationResult.failed(&"empty_party", "Temple service requires at least one party member.")
 	if _game_state.location_services.bank_available:
 		_rules.economy.bank_to_pool(_game_state.party)
-	var characters := _game_state.party.characters()
-	var selected_character_id := "" if characters.is_empty() else characters[0].id
-	var continuation := ScenarioServiceContinuations.temple(ScenarioRuntimeContinuation.CLASSIC_TEMPLE, _game_state.location_services.temple_cost_percent, _game_state.location_services.bank_available, selected_character_id)
-	return ScenarioRuntimeOperationResult.waiting(temple_request(_game_state.location_services.temple_cost_percent, request_id, selected_character_id), continuation, [
-		DomainEvent.new(&"temple_opened", {"costPercent": _game_state.location_services.temple_cost_percent, "bankAvailable": _game_state.location_services.bank_available}),
+	var selected_character_id := characters[0].id
+	var continuation := ScenarioServiceContinuations.temple(ScenarioRuntimeContinuation.CLASSIC_TEMPLE, cost_percent, _game_state.location_services.bank_available, selected_character_id)
+	return ScenarioRuntimeOperationResult.waiting(temple_request(cost_percent, request_id, selected_character_id), continuation, [
+		DomainEvent.new(&"temple_opened", {"costPercent": cost_percent, "bankAvailable": _game_state.location_services.bank_available}),
 		DomainEvent.new(&"music_requested", {"musicId": 10, "source": "classic-temple"}),
 		DomainEvent.new(&"sound_requested", {"soundId": 10105, "waitForCompletion": false, "source": "classic-temple-entry"}),
 	])
@@ -137,7 +143,7 @@ func _shop_stock_rows(shop: ShopDefinition) -> Array[Dictionary]:
 func _shop_character_rows(shop: ShopDefinition, accept_ranges: Array[int], party_gold: int) -> Array[Dictionary]:
 	var characters: Array[Dictionary] = []
 	for character: CharacterState in _game_state.party.characters():
-		characters.append({"id": character.id, "name": character.name, "portraitId": character.portrait_id, "load": character.carried_load, "maximumLoad": character.maximum_load, "inventory": _shop_inventory_rows(character, shop, accept_ranges, party_gold)})
+		characters.append({"id": character.id, "name": character.name, "portraitId": ActorEffectiveState.character_portrait_id(character, _content.status_effects), "load": character.carried_load, "maximumLoad": character.maximum_load, "inventory": _shop_inventory_rows(character, shop, accept_ranges, party_gold)})
 	return characters
 
 
@@ -220,12 +226,12 @@ func temple_request(cost_percent: int, request_id: String, selected_character_id
 			"id": character.id,
 			"name": character.name,
 			"currentHealth": character.current_health,
-			"maximumHealth": character.maximum_health,
+			"maximumHealth": ActorEffectiveState.character_stat(character, &"maximum_health", _content.status_effects),
 			"personalGold": character.money.gold,
 			"availableGold": character.money.gold + _game_state.party.pooled_wealth.gold,
 			"load": character.carried_load,
 			"maximumLoad": character.maximum_load,
-			"portraitId": character.portrait_id,
+			"portraitId": ActorEffectiveState.character_portrait_id(character, _content.status_effects),
 			"conditions": conditions,
 		})
 	return InteractionRequest.from_payload(request_id, InteractionRequest.TEMPLE, {

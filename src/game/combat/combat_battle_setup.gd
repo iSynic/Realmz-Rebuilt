@@ -123,7 +123,7 @@ func _commit(assembly: BattleAssembly, state: GameState, content: RealmzContent,
 		monster.id = instance_id
 		assembly.monsters.append(monster)
 	var combat := CombatState.new(battle.id, assembly.monsters, battle.macro_id, assembly.battlefield)
-	combat.set_turn_order(_context.combat.initiative_order(assembly.inputs.party_characters, assembly.monsters, surprise, rng))
+	combat.set_turn_order(_context.combat.initiative_order(assembly.inputs.party_characters, assembly.monsters, surprise, rng, content.status_effects))
 	for character: CharacterState in assembly.inputs.party_characters:
 		if character.current_health <= 0:
 			continue
@@ -141,9 +141,11 @@ func _commit(assembly: BattleAssembly, state: GameState, content: RealmzContent,
 	for character: CharacterState in assembly.inputs.party_characters:
 		character.traitor = false
 		character.attacks_remaining = 0
-		character.movement = character.maximum_movement
+		character.movement = ActorEffectiveState.character_stat(character, &"maximum_movement", content.status_effects)
 	state.combat = combat
 	var events: Array[DomainEvent] = [DomainEvent.new(&"sound_requested", {"soundId": 10049, "waitForCompletion": false, "source": "classic-battle-entry"}), BattleStartedEvent.new({"battleId": battle.id, "classicId": battle.classic_id, "distance": battle.distance, "rolledDistance": assembly.battlefield.rolled_distance, "direction": assembly.battlefield.direction_degrees, "mapId": assembly.battlefield.map_id, "surprise": surprise, "turnOrder": combat.turns.turn_order(), "participantCharacterIds": assembly.inputs.party_characters.map(func(character: CharacterState) -> String: return character.id), "consumedAllyIds": assembly.consumed_ally_ids}, state, content)]
+	if _context.hooks != null and _context.hooks.is_active():
+		_context.hooks.on_battle_start(state, content, rng, events)
 	return _context.automation().process_monster_turns(state, content, rng, events)
 
 
@@ -169,7 +171,7 @@ func _prepare_inputs(state: GameState, content: RealmzContent, battle: BattleDef
 	for character: CharacterState in result.party_characters:
 		if character.current_health <= 0:
 			continue
-		var equipment := _context.equipment.combat_equipment(character, content.items.definitions())
+		var equipment := _context.equipment.combat_equipment(character, content.items.definitions(), content.status_effects)
 		if not equipment.valid:
 			return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 		result.initial_weapon_modes[character.id] = &"missile" if equipment.melee_weapon == null and equipment.missile_weapon != null else &"melee"

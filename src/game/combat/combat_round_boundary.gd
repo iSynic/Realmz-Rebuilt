@@ -31,7 +31,7 @@ func resume(state: GameState, content: RealmzContent, rng: RealmzRng, events: Ar
 			&"party":
 				if _blank_rounds_end_battle(state, content, events):
 					return
-				_process_party(state, events)
+				_process_party(state, content, events)
 				cursor.phase = &"character-fields"
 			&"character-fields":
 				if cursor.actor_index >= state.party.characters().size():
@@ -66,11 +66,11 @@ func _blank_rounds_end_battle(state: GameState, content: RealmzContent, events: 
 	return true
 
 
-func _process_party(state: GameState, events: Array[DomainEvent]) -> void:
+func _process_party(state: GameState, content: RealmzContent, events: Array[DomainEvent]) -> void:
 	events.append_array(_context.conditions.tick_party_conditions(state.party))
 	for character: CharacterState in state.party.characters():
 		var alive := character.current_health > 0
-		var character_events := _context.conditions.tick_character(character, true, _context.arithmetic)
+		var character_events := _context.conditions.tick_character(character, true, _context.arithmetic, content.status_effects)
 		for event: DomainEvent in character_events:
 			_attach_condition_feedback(event)
 		events.append_array(character_events)
@@ -92,9 +92,10 @@ func _process_monster(state: GameState, content: RealmzContent, monster: Monster
 			cursor.phase = &"monster-regeneration"
 		&"monster-regeneration":
 			cursor.phase = &"monster-disease"
-			if monster.conditions.is_active(ConditionRules.REGENERATING) and monster.current_health > 0 and monster.current_health < monster.maximum_health:
+			var max_hp := ActorEffectiveState.monster_stat(monster, &"maximum_health", content.status_effects)
+			if monster.conditions.is_active(ConditionRules.REGENERATING) and monster.current_health > 0 and monster.current_health < max_hp:
 				var amount := absi(monster.conditions.value(ConditionRules.REGENERATING))
-				monster.current_health = mini(monster.maximum_health, _context.arithmetic.signed_16(monster.current_health + amount))
+				monster.current_health = mini(max_hp, _context.arithmetic.signed_16(monster.current_health + amount))
 				# getup.c reports the original magnitude even when its stamina cap applies.
 				_append_monster_effect(events, monster, ConditionRules.REGENERATING, amount, true)
 		&"monster-disease", &"monster-poison":
@@ -118,7 +119,7 @@ func _process_monster(state: GameState, content: RealmzContent, monster: Monster
 
 
 func _damage_monster(state: GameState, content: RealmzContent, monster: MonsterState, index: int, events: Array[DomainEvent]) -> void:
-	if not monster.conditions.is_active(index) or monster.conditions.is_active(ConditionRules.ANIMATED) or monster.current_health <= 0:
+	if not monster.conditions.is_active(index) or ActorEffectiveState.has_monster_condition(monster, ConditionRules.ANIMATED, content.status_effects) or monster.current_health <= 0:
 		return
 	var amount := absi(monster.conditions.value(index))
 	monster.current_health = _context.arithmetic.signed_16(monster.current_health - amount)

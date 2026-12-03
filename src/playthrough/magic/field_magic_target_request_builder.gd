@@ -62,7 +62,7 @@ static func _eligible_party_candidates(party: Array[CharacterState]) -> Array[In
 		candidate.id = member.id
 		candidate.name = member.name
 		candidate.current_health = member.current_health
-		candidate.maximum_health = member.maximum_health
+		candidate.maximum_health = ActorEffectiveState.character_stat(member, &"maximum_health")
 		candidate.has_current_health = true
 		candidate.has_maximum_health = true
 		eligible.append(candidate)

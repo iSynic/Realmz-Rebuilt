@@ -29,8 +29,7 @@ static func step(record: ScenarioSafeExecutionRecord, instruction: SafeInstructi
 				record.scope.set_local(instruction.name, evaluated["value"])
 			else:
 				var state_scope := instruction.state_scope if not instruction.state_scope.is_empty() else "campaign"
-				var owner := instruction.owner_id if not instruction.owner_id.is_empty() else record.scope.definition_id
-				if not runtime.write_action_state(state_scope, owner, instruction.name, evaluated["value"]):
+				if not runtime.write_action_state(state_scope, instruction.owner_id, instruction.name, evaluated["value"], record.scope.definition_id):
 					return ScenarioVmResult.failed(&"scenario_state_limit", "Scenario Action state rejected an unsafe or oversized value.")
 			record.cursor += 1
 		SafeInstructionDefinition.Kind.JUMP_IF_FALSE:
@@ -53,6 +52,15 @@ static func step(record: ScenarioSafeExecutionRecord, instruction: SafeInstructi
 	return ScenarioVmResult.completed()
 
 
+static func owning_classic_invocation(state: ScenarioExecutionState, owner_id: int) -> ScenarioClassicInvocationRecord:
+	if owner_id <= 0:
+		return null
+	for entry: ScenarioExecutionRecord in state.records:
+		if entry.id == owner_id and entry.kind == ScenarioExecutionRecord.Kind.CLASSIC:
+			return entry.classic
+	return null
+
+
 static func halt_invocation(state: ScenarioExecutionState, owner_id: int, outcome: Variant) -> ScenarioVmResult:
 	if owner_id == 0:
 		state.records.clear()
@@ -65,7 +73,7 @@ static func halt_invocation(state: ScenarioExecutionState, owner_id: int, outcom
 			return ScenarioVmResult.failed(&"invalid_safe_halt_owner", "The Safe halt target is not its native invocation.")
 		state.records.resize(index + 1)
 		owner.classic.completion.exit_path = ScenarioNativeCompletion.Exit.SAFE_HALT
-		owner.classic.completion.remove_selected_ap = not owner.classic.placed_trigger_id.is_empty()
+		owner.classic.completion.remove_selected_ap = not owner.classic.keep_selected_ap and not owner.classic.placed_trigger_id.is_empty()
 		owner.classic.phase = ScenarioClassicInvocationRecord.Phase.COMPLETE
 		if index == 0: state.last_outcome = outcome
 		return ScenarioVmResult.completed()

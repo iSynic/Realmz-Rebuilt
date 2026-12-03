@@ -94,7 +94,8 @@ func _alter_selected_spell_points(action: ClassicActionDefinition) -> ScenarioRu
 		return ScenarioRuntimeOperationResult.failed(&"unknown_message", "Classic opcode 74 references unavailable message %d." % action.extra_code[4])
 	var changes: Array[Dictionary] = []
 	for character: CharacterState in _game_state.scenario_progress.selected_characters():
-		if character.maximum_spell_points == 0:
+		var max_sp := ActorEffectiveState.character_stat(character, &"maximum_spell_points", _content.status_effects)
+		if max_sp == 0:
 			continue
 		var rolled := 0
 		for _roll: int in absi(action.extra_code[0]):
@@ -102,7 +103,7 @@ func _alter_selected_spell_points(action: ClassicActionDefinition) -> ScenarioRu
 		var amount := -rolled if action.extra_code[0] < 0 else rolled
 		var previous := character.spell_points
 		var next := _rules.arithmetic.signed_16(character.spell_points + _rules.arithmetic.signed_16(amount)) if _content.package_schema_version >= 7 else character.spell_points + amount
-		character.spell_points = clampi(next, 0, character.maximum_spell_points)
+		character.spell_points = clampi(next, 0, max_sp)
 		changes.append({"characterId": character.id, "previous": previous, "current": character.spell_points, "amount": character.spell_points - previous})
 	var events: Array[DomainEvent] = [DomainEvent.new(&"spell_points_changed", {"changes": changes, "source": "classic-opcode-74"})]
 	if action.extra_code[3] != 0:
@@ -120,7 +121,7 @@ func _branch_on_spell_points(action: ClassicActionDefinition, context: ScenarioE
 		1: candidates = _game_state.scenario_progress.selected_characters()
 		2:
 			for character: CharacterState in _game_state.party.characters():
-				if character.current_health > 0 and not character.conditions.is_active(ConditionRules.ANIMATED):
+				if character.current_health > 0 and not ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, _content.status_effects):
 					candidates.append(character)
 	var matched := candidates.any(func(character: CharacterState) -> bool: return character.spell_points >= action.extra_code[1])
 	var event := DomainEvent.new(&"spell_point_branch_checked", {"selector": action.extra_code[0], "minimumSpellPoints": action.extra_code[1], "matched": matched, "characterIds": candidates.map(func(character: CharacterState) -> String: return character.id), "source": "classic"})
@@ -187,7 +188,7 @@ func _request_character_selection(action: ClassicActionDefinition, request_id: S
 	var eligible: Array[Dictionary] = []
 	for character: CharacterState in _game_state.party.characters():
 		if action.operand_id < 0 or character.current_health > 0:
-			eligible.append({"id": character.id, "name": character.name, "currentHealth": character.current_health, "maximumHealth": character.maximum_health})
+			eligible.append({"id": character.id, "name": character.name, "currentHealth": character.current_health, "maximumHealth": ActorEffectiveState.character_stat(character, &"maximum_health", _content.status_effects)})
 	if eligible.is_empty():
 		return ScenarioRuntimeOperationResult.failed(&"no_eligible_characters", "Classic character picker has no eligible party members.")
 	count = mini(count, eligible.size())
@@ -204,7 +205,7 @@ func _request_character_ability(action: ClassicActionDefinition, request_id: Str
 	var eligible: Array[Dictionary] = []
 	for character: CharacterState in _game_state.party.characters():
 		if character.current_health > 0:
-			eligible.append({"id": character.id, "name": character.name, "currentHealth": character.current_health, "maximumHealth": character.maximum_health})
+			eligible.append({"id": character.id, "name": character.name, "currentHealth": character.current_health, "maximumHealth": ActorEffectiveState.character_stat(character, &"maximum_health", _content.status_effects)})
 	if eligible.is_empty():
 		return ScenarioRuntimeOperationResult.failed(&"no_eligible_characters", "Classic ability check has no living party member.")
 	return ScenarioRuntimeOperationResult.waiting(InteractionRequest.from_payload(request_id, &"character_selection", {"count": 1, "eligible": eligible, "allowDead": false}), ScenarioInteractionContinuations.character_ability(action.extra_code, action.gosub))
@@ -225,7 +226,7 @@ func _filter_character_selection(action: ClassicActionDefinition) -> ScenarioRun
 	var attribute_check := int(values[3]) != 0
 	var check_index := absi(int(values[0]))
 	for character: CharacterState in candidates:
-		var check_value := _character_attribute(character, check_index) if attribute_check else character.ability_value(check_index)
+		var check_value := _character_attribute(character, check_index, _content.status_effects) if attribute_check else character.ability_value(check_index)
 		var roll := _rng.draw(25 if attribute_check else 100, &"classic.filter-character")
 		var passed := check_index in [0, 1, 2, 3, 4, 6] and roll - int(values[1]) < check_value if attribute_check else roll <= check_value + int(values[1])
 		if passed != (int(values[0]) < 0):
@@ -340,9 +341,9 @@ func _select_characters_by_misc(action: ClassicActionDefinition) -> ScenarioRunt
 			3:
 				matches = _rng.draw(100, &"classic.misc-character-percent") <= value
 			4:
-				matches = _rng.draw(25, &"classic.misc-character-attribute") >= _character_attribute(character, absi(value))
+				matches = _rng.draw(25, &"classic.misc-character-attribute") >= _character_attribute(character, absi(value), _content.status_effects)
 			5:
-				matches = _rng.draw(100, &"classic.misc-character-save") > character.save_value(absi(value))
+				matches = _rng.draw(100, &"classic.misc-character-save") > ActorEffectiveState.character_save(character, absi(value), _content.status_effects)
 			6:
 				matches = not _game_state.scenario_progress.selected_character_ids().is_empty() and _game_state.scenario_progress.selected_character_ids()[0] == character.id
 			7:
@@ -446,7 +447,7 @@ func _branch_on_character_condition(action: ClassicActionDefinition) -> Scenario
 	else: return ScenarioRuntimeOperationResult.failed(&"invalid_party_position", "Classic opcode 81 requires the whole party, picked characters, or a party position from 1 through 6.")
 	var matched := not candidates.is_empty()
 	for character: CharacterState in candidates:
-		if not character.conditions.is_active(condition_index):
+		if not ActorEffectiveState.has_character_condition(character, condition_index, _content.status_effects):
 			matched = false
 			break
 	var branch := _branch_xap(action.extra_code[3] if matched else action.extra_code[4], action.gosub)
@@ -588,14 +589,14 @@ func _character_has_classic_item(character: CharacterState, classic_item_id: int
 	return false
 
 
-static func _character_attribute(character: CharacterState, index: int) -> int:
+static func _character_attribute(character: CharacterState, index: int, definitions: Dictionary = {}) -> int:
 	match index:
-		0: return character.brawn
-		1: return character.knowledge
-		2: return character.judgment
-		3: return character.agility
-		4: return character.vitality
-		5, 6: return character.luck
+		0: return ActorEffectiveState.character_stat(character, &"brawn", definitions)
+		1: return ActorEffectiveState.character_stat(character, &"knowledge", definitions)
+		2: return ActorEffectiveState.character_stat(character, &"judgment", definitions)
+		3: return ActorEffectiveState.character_stat(character, &"agility", definitions)
+		4: return ActorEffectiveState.character_stat(character, &"vitality", definitions)
+		5, 6: return ActorEffectiveState.character_stat(character, &"luck", definitions)
 	return 0
 
 

@@ -196,6 +196,16 @@ $expectedV7Hash = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot "contracts
 if ((Get-FileHash -LiteralPath $schemaV7Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedV7Hash -or -not $repositorySource.Contains($expectedV7Hash)) {
     throw "Realmz 2.0 schema v7 mirror or runtime identity drift."
 }
+$schemaV8Path = Join-Path $repoRoot "contracts/realmz2/realmz2-package-v8.schema.json"
+$expectedV8Hash = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot "contracts/realmz2/realmz2-package-v8.schema.sha256")).Trim()
+if ((Get-FileHash -LiteralPath $schemaV8Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedV8Hash -or -not $repositorySource.Contains($expectedV8Hash)) {
+    throw "Realmz 2.0 schema v8 mirror or runtime identity drift."
+}
+$schemaV9Path = Join-Path $repoRoot "contracts/realmz2/realmz2-package-v9.schema.json"
+$expectedV9Hash = (Get-Content -Raw -LiteralPath (Join-Path $repoRoot "contracts/realmz2/realmz2-package-v9.schema.sha256")).Trim()
+if ((Get-FileHash -LiteralPath $schemaV9Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedV9Hash -or -not $repositorySource.Contains($expectedV9Hash)) {
+    throw "Realmz 2.0 schema v9 mirror or runtime identity drift."
+}
 
 if (-not (Test-Path -LiteralPath $featureSchemaPath) -or -not (Test-Path -LiteralPath $featureSchemaHashPath)) {
     throw "The mirrored Realmz 2.0 feature-report schema and expected hash are required."

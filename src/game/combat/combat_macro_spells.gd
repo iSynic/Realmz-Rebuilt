@@ -59,16 +59,16 @@ func _targets(state: GameState, content: RealmzContent, source_id: String, spell
 		var character := state.party.character_by_id(actor_id)
 		var monster := state.combat.roster.monster_by_id(actor_id)
 		if character != null and character.current_health > 0:
-			_select_area_actor(state, spell, actor_id, character.conditions, selected, rng)
+			_select_area_actor(state, spell, actor_id, ActorEffectiveState.has_character_condition(character, ConditionRules.REFLECTING_SPELLS, content.status_effects), selected, rng)
 		elif monster != null and monster.current_health > 0:
-			if not _select_area_actor(state, spell, actor_id, monster.conditions, selected, rng) and monster.magic_resistance > 100:
+			if not _select_area_actor(state, spell, actor_id, ActorEffectiveState.has_monster_condition(monster, ConditionRules.REFLECTING_SPELLS, content.status_effects), selected, rng) and ActorEffectiveState.monster_stat(monster, &"magic_resistance", content.status_effects) > 100:
 				selected.erase(actor_id)
 	var result: Array[SpellTargetSelection] = []
 	for character: CharacterState in state.party.characters():
 		if character.current_health > 0 and state.combat.battlefield.actors.has_actor(character.id) and _selected(character.id, character.traitor, spell.target_type, selected):
 			result.append(SpellTargetSelection.for_character(character))
 	for monster: MonsterState in state.combat.roster.monsters():
-		if monster.current_health <= 0 or monster.magic_resistance > 100 or not state.combat.battlefield.actors.has_actor(monster.id) or not _selected(monster.id, monster.traitor, spell.target_type, selected):
+		if monster.current_health <= 0 or ActorEffectiveState.monster_stat(monster, &"magic_resistance", content.status_effects) > 100 or not state.combat.battlefield.actors.has_actor(monster.id) or not _selected(monster.id, monster.traitor, spell.target_type, selected):
 			continue
 		var definition := content.combat.monster_by_id(monster.definition_id)
 		if definition != null:
@@ -96,7 +96,7 @@ func _repeated_targets(state: GameState, content: RealmzContent, source_id: Stri
 			break
 		if candidate_monster.current_health <= 0 or not state.combat.battlefield.actors.has_actor(candidate_monster.id) or candidate_monster.id == source_id:
 			continue
-		if candidate_monster.magic_resistance > 100:
+		if ActorEffectiveState.monster_stat(candidate_monster, &"magic_resistance", content.status_effects) > 100:
 			continue
 		var is_friendly := candidate_monster.classic_traitor == source_traitor
 		if (friendly_only and not is_friendly) or (not friendly_only and is_friendly):
@@ -109,8 +109,8 @@ func _repeated_targets(state: GameState, content: RealmzContent, source_id: Stri
 	return result
 
 
-static func _select_area_actor(state: GameState, spell: SpellDefinition, actor_id: String, conditions: ConditionSet, selected: Dictionary, rng: RealmzRng) -> bool:
-	var reflected := spell.spell_class != 9 and conditions.is_active(ConditionRules.REFLECTING_SPELLS) and rng.draw(100, &"combat.macro-spell.reflect") < 34
+static func _select_area_actor(state: GameState, spell: SpellDefinition, actor_id: String, reflects_spells: bool, selected: Dictionary, rng: RealmzRng) -> bool:
+	var reflected := spell.spell_class != 9 and reflects_spells and rng.draw(100, &"combat.macro-spell.reflect") < 34
 	selected[state.combat.turns.active_actor_id() if reflected else actor_id] = true
 	return reflected
 
@@ -130,7 +130,7 @@ func _resolve(state: GameState, content: RealmzContent, selections: Array[SpellT
 	var polymorph := MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day())
 	if character != null:
 		if spell.target_type == 0:
-			return _context.magic.resolve_character_repeated_spell(character, selections, spell, power, spell.classic_tier(), rng, false, Callable(), content.items.definitions(), true)
+			return _context.magic.resolve_character_repeated_spell(character, selections, spell, power, spell.classic_tier(), rng, false, Callable(), content.items.definitions(), true, content.status_effects)
 		var characters: Array[CharacterState] = []
 		var monsters: Array[MonsterState] = []
 		var definitions: Array[MonsterDefinition] = []
@@ -140,14 +140,14 @@ func _resolve(state: GameState, content: RealmzContent, selections: Array[SpellT
 			else:
 				monsters.append(selection.monster)
 				definitions.append(selection.monster_definition)
-		return _context.magic.resolve_character_group_spell(character, characters, monsters, definitions, spell, power, spell.classic_tier(), rng, true, false, polymorph)
+		return _context.magic.resolve_character_group_spell(character, characters, monsters, definitions, spell, power, spell.classic_tier(), rng, true, false, polymorph, false, content.status_effects)
 	var monster := state.combat.roster.monster_by_id(actor_id)
 	if monster == null and not source_id.is_empty():
 		monster = state.combat.roster.monster_by_id(source_id)
 	var definition := content.combat.monster_by_id(monster.definition_id) if monster != null else null
 	if spell.target_type == 0:
-		return _context.magic.resolve_monster_repeated_spell(monster, definition, selections, spell, power, spell.classic_tier(), rng, Callable(), false, true)
-	return _context.magic.resolve_monster_group_spell(monster, definition, selections, spell, power, spell.classic_tier(), rng, true, false, polymorph)
+		return _context.magic.resolve_monster_repeated_spell(monster, definition, selections, spell, power, spell.classic_tier(), rng, Callable(), false, true, content.status_effects)
+	return _context.magic.resolve_monster_group_spell(monster, definition, selections, spell, power, spell.classic_tier(), rng, true, false, polymorph, false, content.status_effects)
 
 
 func _append_result(state: GameState, content: RealmzContent, source_id: String, spell: SpellDefinition, power: int, group: GroupSpellResolution, index: int, center: Vector2i, shape: int, events: Array[DomainEvent]) -> void:

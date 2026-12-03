@@ -15,6 +15,8 @@ var trace: Array[Dictionary] = []
 var halted: bool = true
 var last_outcome: Variant
 var completion := ScenarioNativeCompletion.new()
+## Non-serialized re-entrancy depth guard for synchronous Phase 3 hooks (MAX_HOOK_DEPTH = 4).
+var hook_depth: int = 0
 
 
 func append_record(kind: ScenarioExecutionRecord.Kind) -> ScenarioExecutionRecord:

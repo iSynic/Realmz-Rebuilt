@@ -13,11 +13,23 @@ static func equip_item(context: SessionWorkflowContext, payload: InventoryIntent
 	var combat_guard := combat_edit_guard(context, character, "equip")
 	if not combat_guard.is_empty():
 		return SessionWorkflowResult.failed(&"item_cannot_equip", combat_guard)
-	var probe := context.rules.equipment.equip_classic(character, instance, definition, context.content.characters.race_by_id(character.race_id), context.content.characters.caste_by_id(character.caste_id), context.state.party.characters(), context.content.items.definitions(), context.state.party.conditions, BardDaggersRule.category(context.state.adventure_rules, context.content.characters.caste_by_id(character.caste_id), context.content))
+	var race := context.content.characters.race_by_id(character.race_id)
+	var caste := context.content.characters.caste_by_id(character.caste_id)
+	var bard_category := BardDaggersRule.category(context.state.adventure_rules, caste, context.content)
+	var check_probe := context.rules.equipment.classic_equip_probe(character, instance, definition, race, caste, context.state.party.characters(), context.content.items.definitions(), bard_category, context.content.status_effects)
+	if not check_probe.allowed:
+		return SessionWorkflowResult.failed(&"item_cannot_equip", check_probe.reason)
+	var hook_events: Array[DomainEvent] = []
+	var hook_error := _run_equip_hook(context, "onEquip", character, definition, hook_events)
+	if not hook_error.is_empty():
+		return SessionWorkflowResult.failed(&"item_cannot_equip", hook_error)
+	var probe := context.rules.equipment.equip_classic(character, instance, definition, race, caste, context.state.party.characters(), context.content.items.definitions(), context.state.party.conditions, bard_category, context.content.status_effects)
 	if not probe.allowed:
 		return SessionWorkflowResult.failed(&"item_cannot_equip", probe.reason)
 	invalidate_combat_undo(context)
-	return SessionWorkflowResult.completed([DomainEvent.new(&"item_equipped", {"characterId": character.id, "instanceId": instance.id, "itemId": definition.id, "identified": instance.identified})])
+	var events: Array[DomainEvent] = [DomainEvent.new(&"item_equipped", {"characterId": character.id, "instanceId": instance.id, "itemId": definition.id, "identified": instance.identified})]
+	events.append_array(hook_events)
+	return SessionWorkflowResult.completed(events)
 
 
 static func unequip_item(context: SessionWorkflowContext, payload: InventoryIntentPayloads.Action) -> SessionWorkflowResult:
@@ -29,11 +41,20 @@ static func unequip_item(context: SessionWorkflowContext, payload: InventoryInte
 	var combat_guard := combat_edit_guard(context, character, "unequip")
 	if not combat_guard.is_empty():
 		return SessionWorkflowResult.failed(&"item_cannot_unequip", combat_guard)
-	var probe := context.rules.equipment.unequip_classic(character, instance, definition, context.content.items.definitions(), context.content.characters.race_by_id(character.race_id), context.state.party.conditions)
+	var check_probe := context.rules.equipment.classic_unequip_probe(character, instance, definition, context.content.items.definitions(), context.content.status_effects)
+	if not check_probe.allowed:
+		return SessionWorkflowResult.failed(&"item_cannot_unequip", check_probe.reason)
+	var hook_events: Array[DomainEvent] = []
+	var hook_error := _run_equip_hook(context, "onUnequip", character, definition, hook_events)
+	if not hook_error.is_empty():
+		return SessionWorkflowResult.failed(&"item_cannot_unequip", hook_error)
+	var probe := context.rules.equipment.unequip_classic(character, instance, definition, context.content.items.definitions(), context.content.characters.race_by_id(character.race_id), context.state.party.conditions, context.content.status_effects)
 	if not probe.allowed:
 		return SessionWorkflowResult.failed(&"item_cannot_unequip", probe.reason)
 	invalidate_combat_undo(context)
-	return SessionWorkflowResult.completed([DomainEvent.new(&"item_unequipped", {"characterId": character.id, "instanceId": instance.id, "itemId": definition.id})])
+	var events: Array[DomainEvent] = [DomainEvent.new(&"item_unequipped", {"characterId": character.id, "instanceId": instance.id, "itemId": definition.id})]
+	events.append_array(hook_events)
+	return SessionWorkflowResult.completed(events)
 
 
 static func drop_item(context: SessionWorkflowContext, payload: InventoryIntentPayloads.Action) -> SessionWorkflowResult:
@@ -73,8 +94,15 @@ static func trade_item(context: SessionWorkflowContext, payload: InventoryIntent
 	var transferred_scrolls: Array[SpellScrollState] = []
 	var destination_scrolls: Array[SpellScrollState] = []
 	var source_equipped := instance.equipped
+	var hook_events: Array[DomainEvent] = []
 	if source_equipped:
-		var unequip_probe := context.rules.equipment.unequip_classic(source, instance, definition, context.content.items.definitions(), context.content.characters.race_by_id(source.race_id), context.state.party.conditions)
+		var unequip_check := context.rules.equipment.classic_unequip_probe(source, instance, definition, context.content.items.definitions(), context.content.status_effects)
+		if not unequip_check.allowed:
+			return SessionWorkflowResult.failed(&"item_cannot_trade", unequip_check.reason)
+		var hook_error := _run_equip_hook(context, "onUnequip", source, definition, hook_events)
+		if not hook_error.is_empty():
+			return SessionWorkflowResult.failed(&"item_cannot_trade", hook_error)
+		var unequip_probe := context.rules.equipment.unequip_classic(source, instance, definition, context.content.items.definitions(), context.content.characters.race_by_id(source.race_id), context.state.party.conditions, context.content.status_effects)
 		if not unequip_probe.allowed:
 			return SessionWorkflowResult.failed(&"item_cannot_trade", unequip_probe.reason)
 	if absi(definition.item_type) == 13:
@@ -197,3 +225,18 @@ static func combat_edit_guard(context: SessionWorkflowContext, character: Charac
 static func invalidate_combat_undo(context: SessionWorkflowContext) -> void:
 	if active_combat(context):
 		context.state.combat.turns.invalidate_undo()
+
+
+static func _run_equip_hook(context: SessionWorkflowContext, hook_key: String, character: CharacterState, definition: ItemDefinition, events: Array[DomainEvent]) -> String:
+	if context.rules.hooks == null or not context.rules.hooks.is_active() or not definition.script_hooks.has(hook_key):
+		return ""
+	var checkpoint := context.state.to_data()
+	var slot := StatusEffectDefinition.slot_for_item_type(definition.item_type)
+	var outcome := context.rules.hooks.on_equip_change(context.state, context.content, hook_key, "char:" + character.id, definition, slot, context.rng, events)
+	if outcome.get("cancel", false) == true:
+		context.state.restore_from_data(checkpoint)
+		events.clear()
+		var reason_val: Variant = outcome.get("reason", "")
+		var reason: String = reason_val if reason_val is String else ""
+		return reason if not reason.is_empty() else "Item %s was blocked." % hook_key
+	return ""

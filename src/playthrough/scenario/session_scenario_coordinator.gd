@@ -149,6 +149,8 @@ func finish_resumed_vm_result(result: ScenarioVmResult, events: Array[DomainEven
 			return SessionBattleMacroWorkflow.finish(_context, events, result.direct_combat_return)
 		if _context.session_continuation.kind == &"item-xap":
 			return _continue_item_xap(events)
+		if _context.session_continuation.kind == &"safe-hook-resume":
+			return SessionSafeHookWorkflow.complete(_context, result.outcome, events)
 		if _context.session_continuation.kind == &"application-hook":
 			return continue_application_hook(events, result.application_return)
 		return _context.exploration().continue_exploration_continuation(events)
@@ -222,7 +224,7 @@ func _rollback_item_xap(state_checkpoint: Dictionary, rng_checkpoint: Dictionary
 		return false
 	_context.scenario_action_state = restored_action
 	_context.classic_execution = restored_native
-	_context.runtime_api = RealmzRuntimeApi.new(_context.content, _context.state, _context.rng, restored_action, _context.rules, restored_native)
+	_context.rebuild_runtime_api()
 	_context.session_continuation.clear()
 	return true
 

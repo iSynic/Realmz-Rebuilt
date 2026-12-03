@@ -100,6 +100,10 @@ static func _validate_restored_state(content: RealmzContent, replacement_state: 
 		return SessionRestoreResult.failed(&"invalid_game_state", "The saved Fast Spell bindings reference unavailable package content.")
 	if not SessionRestoreStateValidator.party_appearance_is_valid(content, replacement_state):
 		return SessionRestoreResult.failed(&"invalid_game_state", "The saved party appearance references unavailable package content.")
+	if not SessionRestoreStateValidator.active_effects_are_valid(content, replacement_state):
+		return SessionRestoreResult.failed(&"invalid_game_state", "The saved status effects reference unavailable package content or invalid state.")
+	if not SessionRestoreStateValidator.companions_are_valid(content, replacement_state):
+		return SessionRestoreResult.failed(&"invalid_game_state", "The saved companions reference unavailable package content or inconsistent battlefield state.")
 	if not SessionRestoreStateValidator.shop_state_is_valid(content, replacement_state):
 		return SessionRestoreResult.failed(&"invalid_game_state", "The saved shop state references unavailable package content.")
 	if not SessionRestoreStateValidator.location_notes_are_valid(content, replacement_state):
@@ -198,6 +202,8 @@ static func _valid_session_continuation(content: RealmzContent, state: GameState
 			return _valid_targeting_continuation(content, state, continuation, vm_interaction, session_interaction)
 		&"item-xap":
 			return _valid_item_xap_continuation(content, state, continuation, vm_interaction, session_interaction)
+		&"safe-hook-resume":
+			return SessionSafeHookWorkflow.continuation_is_valid(content, state, continuation, vm_interaction, session_interaction)
 		&"character-spell-confirmation":
 			return _valid_character_spell_continuation(content, state, continuation, vm_interaction, session_interaction)
 		&"character-vault-publication":
@@ -474,10 +480,12 @@ static func _valid_item_target_selection(content: RealmzContent, state: GameStat
 static func _valid_field_magic_target_selection(content: RealmzContent, state: GameState, character: CharacterState, targeting: TargetingContinuationBody, spell: SpellDefinition, continuation_kind: StringName, session_interaction: InteractionRequest) -> bool:
 	var learned_spell := continuation_kind == &"field-spell-target-selection"
 	if learned_spell:
-		if not character.known_spells().has(spell.id) or character.spell_points != targeting.starting_spell_points or state.character_spellcasting_blocked or character.current_health < 1 or character.spell_points < absi(spell.cost * targeting.power) or not spell.in_camp or spell.cost < 0 and targeting.power != 1:
+		if not ActorEffectiveState.character_known_spells(character, content.magic, content.status_effects).has(spell.id) or character.spell_points != targeting.starting_spell_points or state.character_spellcasting_blocked or character.current_health < 1 or character.spell_points < absi(spell.cost * targeting.power) or not spell.in_camp or spell.cost < 0 and targeting.power != 1:
+			return false
+		if ActorEffectiveState.has_character_trait(character, &"berserk", content.status_effects):
 			return false
 		for condition: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-			if character.conditions.is_active(condition):
+			if ActorEffectiveState.has_character_condition(character, condition, content.status_effects):
 				return false
 	else:
 		var scroll := character.scroll_at(targeting.scroll_slot)
@@ -485,7 +493,7 @@ static func _valid_field_magic_target_selection(content: RealmzContent, state: G
 			return false
 		if not _has_equipped_scroll_case(content, character):
 			return false
-	var supported := ClassicSpellDispositionRules.field_character_disposition(spell) == ClassicSpellDispositionRules.DISPOSITION_EXECUTABLE
+	var supported := ClassicSpellDispositionRules.field_character_disposition(spell) == ClassicSpellDispositionRules.DISPOSITION_EXECUTABLE or (learned_spell and content.has_rule_hooks_capability and spell.script_hooks.has("onCast"))
 	var expected_count := mini(targeting.power, state.party.characters().size()) if spell.target_type == 0 else 1
 	if targeting.target_count != expected_count or spell.target_type < 0 or spell.target_type > 2 or not supported:
 		return false

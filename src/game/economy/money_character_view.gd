@@ -17,7 +17,7 @@ var transfers: Array[MoneyTransferView] = []
 func _init(character: CharacterState) -> void:
 	character_id = character.id
 	name = character.name
-	portrait_id = character.portrait_id
+	portrait_id = ActorEffectiveState.character_portrait_id(character)
 	gold = character.money.gold
 	gems = character.money.gems
 	jewelry = character.money.jewelry

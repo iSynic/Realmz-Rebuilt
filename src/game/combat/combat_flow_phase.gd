@@ -46,10 +46,10 @@ func probe_destination(state: GameState, content: RealmzContent, caster_id: Stri
 
 func _resolve_character_phase(state: GameState, content: RealmzContent, caster: CharacterState, spell: SpellDefinition, power_level: int, cast_level: int, rng: RealmzRng, destination: Vector2i, spend_spell_points: bool, event_source: String, count_spell_cast: bool) -> CombatFlowResult:
 	var combat := state.combat
-	_context.actions().prepare_character_turn(combat, caster)
+	_context.actions().prepare_character_turn(combat, caster, content.status_effects)
 	if not checkpoint_available(combat, caster.id):
 		return CombatFlowResult.failed(&"phase_checkpoint_unavailable", "Phase is available only while this activation can still be undone.")
-	var phase := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, spend_spell_points)
+	var phase := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, spend_spell_points, null, false, content.status_effects)
 	if phase == null or not phase.cast:
 		return CombatFlowResult.failed(&"spell_cast_failed", "Phase could not be cast with the available spell points.")
 	if count_spell_cast:

@@ -11,7 +11,38 @@ static func parse(request_kind: StringName, payload: Dictionary) -> InteractionR
 			return _yes_no_from_data(payload)
 		&"age_update":
 			return _age_update_from_data(payload)
+		&"scenario_number":
+			return _number_input_from_data(payload)
 	return null
+
+
+static func _number_input_from_data(payload: Dictionary) -> NumberRequestBody:
+	var fields: Array = ["prompt", "min", "max"]
+	if not InteractionValueDecoderSupport.exact(payload, fields, fields):
+		return null
+	if not InteractionValueDecoderSupport.strings(payload, ["prompt"]) or not InteractionValueDecoderSupport.ints(payload, ["min", "max"]):
+		return null
+	var raw_min: Variant = payload["min"]
+	var raw_max: Variant = payload["max"]
+	var low := 0
+	if raw_min is int:
+		low = raw_min
+	elif raw_min is float:
+		var low_float: float = raw_min
+		low = int(low_float)
+	var high := 0
+	if raw_max is int:
+		high = raw_max
+	elif raw_max is float:
+		var high_float: float = raw_max
+		high = int(high_float)
+	if low > high:
+		return null
+	var result := NumberRequestBody.new()
+	result.prompt = payload["prompt"]
+	result.minimum = low
+	result.maximum = high
+	return result
 
 
 static func _acknowledgement_from_data(payload: Dictionary) -> AcknowledgeRequestBody:

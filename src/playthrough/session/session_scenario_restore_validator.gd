@@ -308,7 +308,12 @@ static func execution_calls_are_valid(content: RealmzContent, state: GameState, 
 	if shared.encounter_kind == &"simple" and content.scenario_records.simple_encounter_by_id(shared.encounter_id) == null: return false
 	if shared.encounter_kind == &"complex" and content.scenario_records.complex_encounter_by_id(shared.encounter_id) == null: return false
 	for record: ScenarioExecutionRecord in execution.records:
-		if record.kind != ScenarioExecutionRecord.Kind.OPERATION or record.operation.child_call == null: continue
+		if record.kind != ScenarioExecutionRecord.Kind.OPERATION: continue
+		if record.operation.continuation != null and record.operation.continuation.kind == ScenarioRuntimeContinuation.SAFE_COMPANION_PICK:
+			if not _companion_pick_continuation_is_valid(content, state, record.operation.continuation): return false
+		if record.operation.continuation != null and record.operation.continuation.kind in [ScenarioRuntimeContinuation.SAFE_ACKNOWLEDGE, ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK, ScenarioRuntimeContinuation.SAFE_NUMBER_INPUT]:
+			if not _safe_exploration_continuation_is_valid(content, state, record.operation.continuation): return false
+		if record.operation.child_call == null: continue
 		var child := record.operation.child_call
 		if child.kind == ScenarioProgramCall.Kind.TIMER:
 			var encounters := content.scenario_records.timed_encounters()
@@ -326,6 +331,29 @@ static func execution_calls_are_valid(content: RealmzContent, state: GameState, 
 			var queued := state.combat.death_macros.pending_request()
 			if queued == null or queued.combatant_id != call.combatant_id: return false
 			if queued.macro_id != 0 and (queued.program_id() != call.program_id or queued.classic_monster_id != call.classic_monster_id or queued.source.to_data() != call.queued_source.to_data()): return false
+	return true
+
+
+static func _companion_pick_continuation_is_valid(content: RealmzContent, state: GameState, continuation: ScenarioRuntimeContinuation) -> bool:
+	var body := continuation.body as ScenarioCompanionPickContinuationBody
+	if body == null or not content.has_companions_capability or body.companion_ids.is_empty():
+		return false
+	for companion_id: String in body.companion_ids:
+		if state.party.companion_by_id(companion_id) == null:
+			return false
+	return true
+
+
+static func _safe_exploration_continuation_is_valid(content: RealmzContent, state: GameState, continuation: ScenarioRuntimeContinuation) -> bool:
+	if not content.has_safe_exploration_capability:
+		return false
+	if continuation.kind == ScenarioRuntimeContinuation.SAFE_CHARACTER_PICK:
+		var body := continuation.body as ScenarioCharacterPickContinuationBody
+		if body == null or body.character_ids.is_empty():
+			return false
+		for char_id: String in body.character_ids:
+			if state.party.character_by_id(char_id) == null:
+				return false
 	return true
 
 

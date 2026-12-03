@@ -20,8 +20,8 @@ func forced_party_action(state: GameState, actor: CharacterState, decision: Comb
 	return _party.forced_action(state, actor, decision)
 
 
-func choose_monster_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, rng: RealmzRng, allow_missile: bool = true) -> Dictionary:
-	return _monster.choose_monster_plan(state, content, monster, definition, rng, allow_missile)
+func choose_monster_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition, rng: RealmzRng, allow_missile: bool = true, events: Array[DomainEvent] = []) -> Dictionary:
+	return _monster.choose_monster_plan(state, content, monster, definition, rng, allow_missile, events)
 
 
 func best_monster_spell_plan(state: GameState, content: RealmzContent, monster: MonsterState, definition: MonsterDefinition) -> Dictionary:

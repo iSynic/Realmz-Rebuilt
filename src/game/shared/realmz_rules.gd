@@ -16,7 +16,10 @@ var monsters: MonsterRules
 var clock: ClockRules
 var battlefield: BattlefieldRules
 var spell_areas: SpellAreaRules
+var hooks: RuleHookPort
+var status_effects: StatusEffectRules
 var combat_flow: CombatFlow
+var companions: CompanionRules
 
 
 func _init(native_values: bool = false) -> void:
@@ -30,7 +33,16 @@ func _init(native_values: bool = false) -> void:
 	combat = CombatRules.new(conditions, characters)
 	monsters = MonsterRules.new()
 	magic = MagicRules.new(characters, arithmetic, monsters, equipment)
-	clock = ClockRules.new(conditions, characters, inventory)
+	hooks = RuleHookPort.new()
+	status_effects = StatusEffectRules.new(hooks)
+	clock = ClockRules.new(conditions, characters, inventory, status_effects)
 	battlefield = BattlefieldRules.new()
 	spell_areas = SpellAreaRules.new()
 	combat_flow = CombatFlow.new(self)
+	companions = CompanionRules.new(monsters, battlefield, combat_flow.summoning.companions)
+
+
+func bind_hook_port(port: RuleHookPort) -> void:
+	hooks = port if port != null else RuleHookPort.new()
+	status_effects.set_hook_port(hooks)
+	combat_flow.set_hook_port(hooks)

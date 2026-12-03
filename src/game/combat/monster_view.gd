@@ -31,20 +31,21 @@ var items: Array[String] = []
 
 
 func _init(monster: MonsterState, definition: MonsterDefinition = null, content: RealmzContent = null) -> void:
+	var effect_defs: Dictionary = content.status_effects if content != null else {}
 	id = monster.id
 	definition_id = monster.definition_id
 	name = monster.name
 	current_health = monster.current_health
-	maximum_health = monster.maximum_health
-	hit_dice = monster.hit_dice
-	armor = monster.armor
-	magic_resistance = monster.magic_resistance
+	maximum_health = ActorEffectiveState.monster_stat(monster, &"maximum_health", effect_defs)
+	hit_dice = ActorEffectiveState.monster_stat(monster, &"hit_dice", effect_defs)
+	armor = ActorEffectiveState.monster_stat(monster, &"armor", effect_defs)
+	magic_resistance = ActorEffectiveState.monster_stat(monster, &"magic_resistance", effect_defs)
 	spell_points = monster.spell_points
-	maximum_spell_points = monster.maximum_spell_points
+	maximum_spell_points = ActorEffectiveState.monster_stat(monster, &"maximum_spell_points", effect_defs)
 	traitor = monster.traitor
 	summoned = monster.summoned
-	helpless = monster.conditions.is_active(ConditionRules.HELPLESS)
-	icon_id = monster.icon_id
+	helpless = ActorEffectiveState.has_monster_condition(monster, ConditionRules.HELPLESS, effect_defs)
+	icon_id = ActorEffectiveState.monster_icon_id(monster, effect_defs)
 	condition_values.assign(monster.conditions.values())
 	for index: int in monster.conditions.values().size():
 		if monster.conditions.value(index) != 0:

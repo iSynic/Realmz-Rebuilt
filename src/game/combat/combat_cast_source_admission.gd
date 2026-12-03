@@ -26,6 +26,15 @@ func probe_item(state: GameState, content: RealmzContent, caster_id: String, ins
 	var spell: SpellDefinition = null if item == null else content.magic.spell_by_classic_id(item.special_2)
 	if instance != null and item == null:
 		return CombatSpellCastProbe.fault(&"unknown_item", "Carried item '%s' has no immutable definition." % instance.definition_id)
+	if content.has_rule_hooks_capability and item != null and item.script_hooks.has("onUse"):
+		if caster == null or caster.current_health <= 0 or ActorEffectiveState.has_character_condition(caster, ConditionRules.ANIMATED, content.status_effects):
+			return CombatSpellCastProbe.blocked(&"item_cannot_be_used", "The active character cannot use that item.")
+		if item.initial_charges > 0 and instance.charges == 0:
+			return CombatSpellCastProbe.blocked(&"item_has_no_charges", "This item has no charges remaining.")
+		var hooked_staged := combat.turns.staged_random_item_instance_id()
+		if not state.adventure_rules.free_targeting_cancellation and not hooked_staged.is_empty() and hooked_staged != instance.id:
+			return CombatSpellCastProbe.blocked(&"random_item_target_pending", "Finish targeting the random-power item already staged for this activation.")
+		return CombatSpellCastProbe.permitted()
 	if item != null and item.special_2 > 1100 and spell == null:
 		return CombatSpellCastProbe.fault(&"unknown_spell", "Item '%s' references unavailable spell %d." % [item.id, item.special_2])
 	var race := content.characters.race_by_id(caster.race_id) if caster != null else null
@@ -55,7 +64,7 @@ func probe_scroll(state: GameState, content: RealmzContent, caster_id: String, s
 	if not combat.death_macros.pending_id().is_empty():
 		return CombatSpellCastProbe.blocked(&"spell_death_macro_pending", "A spell-triggered monster death macro must complete before another combat action.")
 	var caster := state.party.character_by_id(caster_id)
-	if caster == null or caster.current_health <= 0 or caster.conditions.is_active(ConditionRules.ANIMATED):
+	if caster == null or caster.current_health <= 0 or ActorEffectiveState.has_character_condition(caster, ConditionRules.ANIMATED, content.status_effects):
 		return CombatSpellCastProbe.blocked(&"scroll_user_unavailable", "The active character cannot use a scroll.")
 	if not _context.equipment.has_equipped_scroll_case(caster, content):
 		return CombatSpellCastProbe.blocked(&"scroll_case_not_equipped", "Equip a scroll case before using its spells.")

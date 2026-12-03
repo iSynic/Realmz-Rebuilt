@@ -32,37 +32,66 @@ static func encode(state: CharacterState) -> Dictionary:
 	}
 	if state.classic_traitor not in [0, 1]:
 		result["classicTraitor"] = state.classic_traitor
+	if not state.active_effects.is_empty():
+		result["activeEffects"] = ActiveStatusEffect.encode_list(state.active_effects)
 	return result
 
 
 static func decode(data: Variant) -> CharacterState:
-	if not data is Dictionary or not _base_fields_are_valid(data):
+	if not data is Dictionary:
 		return null
-	var health := _integer(data["currentHealth"])
-	var maximum := _integer(data["maximumHealth"])
+	var dict: Dictionary = data
+	if not _base_fields_are_valid(dict):
+		return null
+	var health := _integer(dict["currentHealth"])
+	var maximum := _integer(dict["maximumHealth"])
 	if health < -32_768 or maximum < 1 or health > maximum:
 		return null
-	var result := CharacterState.new(data["id"], data["name"], health, maximum)
-	if not data.has("raceId"):
+	var char_id: String = dict["id"]
+	var char_name: String = dict["name"]
+	var result := CharacterState.new(char_id, char_name, health, maximum)
+	if not dict.has("raceId"):
+		if dict.has("activeEffects"):
+			var minimal_effects: Variant = ActiveStatusEffect.decode_list(dict["activeEffects"])
+			if minimal_effects == null:
+				return null
+			var minimal_arr: Array = minimal_effects
+			result.active_effects.assign(minimal_arr)
 		return result
-	if not _extended_shape_is_valid(data):
+	if not _extended_shape_is_valid(dict):
 		return null
-	if not _restore_numeric_fields(result, data):
+	if not _restore_numeric_fields(result, dict):
 		return null
-	if not _restore_attributes_and_checks(result, data):
+	if not _restore_attributes_and_checks(result, dict):
 		return null
-	if not _restore_inventory_and_spells(result, data):
+	if not _restore_inventory_and_spells(result, dict):
 		return null
-	var equipment_order: Variant = _string_array(data["equipmentOrder"])
-	if equipment_order == null or not result.equipment_order.set_exact(equipment_order, result.inventory()):
+	var equipment_order: Variant = _string_array(dict["equipmentOrder"])
+	if equipment_order == null:
 		return null
-	if not _restore_scrolls(result, data) or not _restore_fast_spells(result, data):
+	var order_arr: Array[String] = equipment_order
+	if not result.equipment_order.set_exact(order_arr, result.inventory()):
 		return null
+	if not _restore_scrolls(result, dict) or not _restore_fast_spells(result, dict):
+		return null
+	if dict.has("activeEffects"):
+		var decoded_effects: Variant = ActiveStatusEffect.decode_list(dict["activeEffects"])
+		if decoded_effects == null:
+			return null
+		var decoded_arr: Array = decoded_effects
+		result.active_effects.assign(decoded_arr)
 	return result
 
 
 static func copy(state: CharacterState) -> CharacterState:
-	return null if state == null else decode(encode(state))
+	if state == null:
+		return null
+	var cloned := decode(encode(state))
+	if cloned != null and cloned.active_effects.size() == state.active_effects.size():
+		for index: int in state.active_effects.size():
+			if state.active_effects[index] != null:
+				cloned.active_effects[index].definition = state.active_effects[index].definition
+	return cloned
 
 
 static func copy_with_identity(state: CharacterState, character_id: String) -> CharacterState:

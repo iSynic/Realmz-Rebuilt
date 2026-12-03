@@ -158,11 +158,13 @@ func _combatant_payloads(combat_view: CombatView) -> Array[Dictionary]:
 		if _game_state.combat.battlefield == null or not _game_state.combat.battlefield.actors.has_actor(character_state.id):
 			continue
 		var character := CharacterView.new(character_state, _content)
-		var equipment := _rules.equipment.combat_equipment(character_state, _content.items.definitions())
+		var equipment := _rules.equipment.combat_equipment(character_state, _content.items.definitions(), _content.status_effects)
 		character.apply_equipment(equipment)
-		var payload := _character_combatant_payload(character, equipment)
+		var helpless := ActorEffectiveState.has_character_condition(character_state, ConditionRules.HELPLESS, _content.status_effects)
+		var attack_profile := ActorEffectiveState.character_attack_profile(character_state, equipment, _content.status_effects)
+		var payload := _character_combatant_payload(character, equipment, helpless, attack_profile)
 		_append_combatant_position_facts(payload, combat_view.active_actor_id, character.id, terrain_set)
-		_append_character_weapon_facts(payload, character_state, equipment, combat_view.weapon_mode if character.id == combat_view.active_actor_id else &"melee")
+		_append_character_weapon_facts(payload, character_state, equipment, combat_view.weapon_mode if character.id == combat_view.active_actor_id else &"melee", attack_profile)
 		combatants_by_id[character.id] = payload
 	for monster: MonsterView in combat_view.monsters:
 		if _game_state.combat.battlefield == null or not _game_state.combat.battlefield.actors.has_actor(monster.id):
@@ -248,10 +250,10 @@ func _append_spell_target_payload(payload: Dictionary, option: Variant) -> void:
 		payload["legalTargetCoordinates"] = []
 		payload["defaultTargetCoordinate"] = [-1, -1]
 		var spell_id: String = option.spell_id
+		var option_power: int = option.power
 		var spell := _content.magic.spell_by_id(spell_id)
 		if spell != null:
-			var summon_power: int = option.power
-			_append_summon_anchor_payload(payload, spell, summon_power)
+			_append_summon_anchor_payload(payload, spell, option_power)
 	if option.target_mode == &"sequence":
 		var candidates: Array[Dictionary] = []
 		for candidate: CombatSpellTargetView in option.target_candidates:
@@ -297,11 +299,12 @@ func _fast_spell_payloads(actor_id: String, spell_casts: Array[Dictionary]) -> A
 	var character := _game_state.party.character_by_id(actor_id)
 	if character == null:
 		return result
+	var known_spells := ActorEffectiveState.character_known_spells(character, _content.magic, _content.status_effects)
 	for index: int in character.fast_spells().size():
 		var binding := character.fast_spell_at(index)
 		var spell := _content.magic.spell_by_id(binding.spell_id) if binding != null and not binding.is_empty() else null
 		var enabled := _fast_spell_is_available(binding, spell, spell_casts)
-		var reason := "This Fast Spell slot is undefined." if binding == null or binding.is_empty() else "The stored spell is unavailable to this character." if spell == null or not character.known_spells().has(binding.spell_id) else "No legal target or casting action is currently available."
+		var reason := "This Fast Spell slot is undefined." if binding == null or binding.is_empty() else "The stored spell is unavailable to this character." if spell == null or not known_spells.has(binding.spell_id) else "No legal target or casting action is currently available."
 		result.append({"slot": index, "spellId": binding.spell_id if binding != null else "", "spellName": spell.name if spell != null else "Undefined Spell", "power": binding.power if binding != null else 0, "enabled": enabled, "reason": "" if enabled else reason})
 	return result
 
@@ -332,7 +335,7 @@ static func _turn_target_payloads(combat_view: CombatView) -> Array[Dictionary]:
 	return targets
 
 
-static func _character_combatant_payload(character: CharacterView, equipment: CharacterCombatEquipment) -> Dictionary:
+static func _character_combatant_payload(character: CharacterView, equipment: CharacterCombatEquipment, helpless: bool = false, attack_profile: ActorAttackProfile = null) -> Dictionary:
 	var items: Array[String] = []
 	for item: ItemView in character.items:
 		var row := "%s • %s" % [item.name, "Equipped" if item.equipped else "Carried"]
@@ -340,12 +343,17 @@ static func _character_combatant_payload(character: CharacterView, equipment: Ch
 			row += " • %d charge%s" % [item.charges, "" if item.charges == 1 else "s"]
 		items.append(row)
 	var attack_rows: Array[String] = []
-	var melee: ItemDefinition = equipment.melee_weapon if equipment != null and equipment.valid else null
-	var missile: ItemDefinition = equipment.missile_weapon if equipment != null and equipment.valid else null
-	attack_rows.append(_character_attack_row("Melee", melee, character.attacks_per_round))
-	if missile != null:
-		attack_rows.append(_character_attack_row("Missile", missile, character.attacks_per_round))
-	return {"id": character.id, "kind": "character", "name": character.name, "currentHealth": character.current_health, "maximumHealth": character.maximum_health, "spellPoints": character.spell_points, "maximumSpellPoints": character.maximum_spell_points, "armor": character.armor, "magicResistance": character.magic_resistance, "attacks": character.attacks_per_round, "movement": character.movement, "maximumMovement": character.maximum_movement, "traitor": character.traitor, "helpless": character.condition_values[ConditionRules.HELPLESS] != 0, "conditions": character.conditions.map(func(condition: CharacterMetricView) -> String: return condition.name), "items": items, "attackRows": attack_rows}
+	if attack_profile != null and attack_profile.uses_form_override:
+		var min_dmg := attack_profile.damage_min + attack_profile.damage_bonus
+		var max_dmg := attack_profile.damage_max + attack_profile.damage_bonus
+		attack_rows.append("Melee • %s • %d–%d damage • %d attack%s" % [attack_profile.name, min_dmg, max_dmg, attack_profile.attack_count, "" if attack_profile.attack_count == 1 else "s"])
+	else:
+		var melee: ItemDefinition = equipment.melee_weapon if equipment != null and equipment.valid else null
+		var missile: ItemDefinition = equipment.missile_weapon if equipment != null and equipment.valid else null
+		attack_rows.append(_character_attack_row("Melee", melee, character.attacks_per_round))
+		if missile != null:
+			attack_rows.append(_character_attack_row("Missile", missile, character.attacks_per_round))
+	return {"id": character.id, "kind": "character", "name": character.name, "currentHealth": character.current_health, "maximumHealth": character.maximum_health, "spellPoints": character.spell_points, "maximumSpellPoints": character.maximum_spell_points, "armor": character.armor, "magicResistance": character.magic_resistance, "attacks": character.attacks_per_round, "movement": character.movement, "maximumMovement": character.maximum_movement, "traitor": character.traitor, "helpless": helpless, "conditions": character.conditions.map(func(condition: CharacterMetricView) -> String: return condition.name), "items": items, "attackRows": attack_rows}
 
 
 static func _monster_combatant_payload(monster: MonsterView) -> Dictionary:
@@ -370,7 +378,11 @@ func _append_combatant_position_facts(payload: Dictionary, active_actor_id: Stri
 	payload["blocked"] = terrain_set == null or not _rules.battlefield.has_line_of_sight(_game_state.combat.battlefield, terrain_set, active_actor_id, combatant_id)
 
 
-static func _append_character_weapon_facts(payload: Dictionary, character: CharacterState, equipment: CharacterCombatEquipment, weapon_mode: StringName) -> void:
+static func _append_character_weapon_facts(payload: Dictionary, character: CharacterState, equipment: CharacterCombatEquipment, weapon_mode: StringName, attack_profile: ActorAttackProfile = null) -> void:
+	if attack_profile != null and attack_profile.uses_form_override:
+		payload["weapon"] = attack_profile.name
+		payload["weaponCharges"] = -1
+		return
 	if equipment == null or not equipment.valid:
 		return
 	var weapon := equipment.missile_weapon if weapon_mode == &"missile" else equipment.melee_weapon

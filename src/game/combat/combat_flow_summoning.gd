@@ -8,10 +8,12 @@ const MAX_MONSTERS: int = 100
 const MAX_CLASSIC_SELECTION_ATTEMPTS: int = 400
 
 var _context: CombatContext
+var companions: CombatCompanionLifecycle
 
 
 func _init(context: CombatContext) -> void:
 	_context = context
+	companions = CombatCompanionLifecycle.new(context)
 
 
 static func is_summon_spell(spell: SpellDefinition) -> bool:
@@ -127,7 +129,7 @@ func cast_character_summon(state: GameState, content: RealmzContent, caster: Cha
 			return _rollback_failed_summon(state, rng, state_checkpoint, rng_checkpoint, &"summon_footprint_unavailable", "The selected space cannot hold the source-selected summon footprint.")
 		for cell: Vector2i in BattlefieldGrid.footprint_cells(coordinate, definition.size):
 			planned_cells[cell] = true
-	if not _spend_character_summon(state, caster, spell, power_level, spend_spell_points, count_spell_cast):
+	if not _spend_character_summon(state, caster, spell, power_level, spend_spell_points, count_spell_cast, content.status_effects):
 		return _rollback_failed_summon(state, rng, state_checkpoint, rng_checkpoint, &"insufficient_spell_points", "The caster no longer has enough spell points for this summon.")
 	var events: Array[DomainEvent] = []
 	if unsafe_native:
@@ -300,8 +302,8 @@ static func _candidate_bounds(battlefield: BattlefieldState, caster_id: String, 
 	return Rect2i(minimum, maximum_exclusive - minimum)
 
 
-func _spend_character_summon(state: GameState, caster: CharacterState, spell: SpellDefinition, power_level: int, spend_spell_points: bool, count_spell_cast: bool) -> bool:
-	_context.actions().prepare_character_turn(state.combat, caster)
+func _spend_character_summon(state: GameState, caster: CharacterState, spell: SpellDefinition, power_level: int, spend_spell_points: bool, count_spell_cast: bool, definitions: Dictionary = {}) -> bool:
+	_context.actions().prepare_character_turn(state.combat, caster, definitions)
 	state.combat.turns.invalidate_undo()
 	if spend_spell_points:
 		var cost := absi(spell.cost * power_level)

@@ -88,7 +88,7 @@ static func scroll_slot_probe(context: SessionWorkflowContext, character: Charac
 	var scroll := character.scroll_at(slot_index)
 	if scroll == null or scroll.is_empty() or spell == null or spell.id != scroll.spell_id or scroll.power < 1 or scroll.power > 7:
 		return InventoryActionProbe.block("This scroll slot is empty or invalid.")
-	if character.current_health < 1 or character.conditions.is_active(ConditionRules.ANIMATED):
+	if character.current_health < 1 or ActorEffectiveState.has_character_condition(character, ConditionRules.ANIMATED, context.content.status_effects):
 		return InventoryActionProbe.block("The selected character cannot use a scroll.")
 	if not context.rules.equipment.has_equipped_scroll_case(character, context.content):
 		return InventoryActionProbe.block("Equip the scroll case before using its spells.")
@@ -191,14 +191,16 @@ static func commit_field_scroll(context: SessionWorkflowContext, character_id: S
 
 
 static func field_spell_probe(context: SessionWorkflowContext, character: CharacterState, spell: SpellDefinition, power: int) -> InventoryActionProbe:
-	if character == null or spell == null or not character.known_spells().has(spell.id):
+	if character == null or spell == null or not ActorEffectiveState.character_known_spells(character, context.content.magic, context.content.status_effects).has(spell.id):
 		return InventoryActionProbe.block("The character does not know that spell.")
 	if context.state.character_spellcasting_blocked:
 		return InventoryActionProbe.block("Classic scenario state currently blocks character spellcasting.")
 	if character.current_health < 1 or character.spell_points < 1:
 		return InventoryActionProbe.block("The character cannot cast in their current state.")
+	if ActorEffectiveState.has_character_trait(character, &"berserk", context.content.status_effects):
+		return InventoryActionProbe.block("Berserk prevents spellcasting.")
 	for condition: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-		if character.conditions.is_active(condition):
+		if ActorEffectiveState.has_character_condition(character, condition, context.content.status_effects):
 			return InventoryActionProbe.block("The character's current Classic condition prevents spellcasting.")
 	if not spell.in_camp:
 		return InventoryActionProbe.block("This spell cannot be cast outside battle.")
@@ -210,10 +212,18 @@ static func field_spell_probe(context: SessionWorkflowContext, character: Charac
 		return InventoryActionProbe.block("This spell has an invalid Classic field target type.")
 	if not field_spell_effect_supported(spell):
 		return InventoryActionProbe.block(ClassicSpellDispositionRules.unsupported_reason(spell, &"field-character"))
+	if context.rules.hooks != null and context.rules.hooks.is_active() and spell.script_hooks.has("onValidate"):
+		var validation := context.rules.hooks.on_spell_validate(context.state, context.content, "char:" + character.id, spell, [], power, false, context.rng, context.events)
+		if validation.get("allow", true) != true:
+			var reason_val: Variant = validation.get("reason", "")
+			var reason: String = reason_val if reason_val is String else ""
+			return InventoryActionProbe.block(reason if not reason.is_empty() else "Spell validation blocked this cast.")
 	return InventoryActionProbe.permit()
 
 
 static func field_spell_effect_supported(spell: SpellDefinition) -> bool:
+	if spell != null and spell.script_hooks.has("onCast"):
+		return true
 	return ClassicSpellDispositionRules.field_character_disposition(spell) == ClassicSpellDispositionRules.DISPOSITION_EXECUTABLE
 
 

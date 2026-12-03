@@ -24,16 +24,28 @@ var return_value: int = 0
 var encounter_reload: bool = true
 var encounter_save_id: int = -1
 var queued_source: CombatQueuedMacroSource
+var keep_selected_ap: bool = false
 
 
 func to_data() -> Dictionary:
-	return {"mode": mode, "phase": phase, "cursor": cursor, "nativeSlot": native_slot, "positionProgramId": position_program_id, "entryProgramId": entry_program_id, "placedTriggerId":placed_trigger_id,"completion":completion.to_data(), "positionKind": position_kind, "context": ScenarioExecutionContextCodec.encode(context), "encounterExit": null if encounter_exit == null else encounter_exit.to_data(), "secondaryDoor": secondary_door, "noSecondDoor": no_second_door, "returnedEarly": returned_early, "returnValue": return_value, "encounterReload": encounter_reload, "encounterSaveId": encounter_save_id, "queuedSource":null if queued_source == null else queued_source.to_data()}
+	var data := {"mode": mode, "phase": phase, "cursor": cursor, "nativeSlot": native_slot, "positionProgramId": position_program_id, "entryProgramId": entry_program_id, "placedTriggerId":placed_trigger_id,"completion":completion.to_data(), "positionKind": position_kind, "context": ScenarioExecutionContextCodec.encode(context), "encounterExit": null if encounter_exit == null else encounter_exit.to_data(), "secondaryDoor": secondary_door, "noSecondDoor": no_second_door, "returnedEarly": returned_early, "returnValue": return_value, "encounterReload": encounter_reload, "encounterSaveId": encounter_save_id, "queuedSource":null if queued_source == null else queued_source.to_data()}
+	if keep_selected_ap:
+		data["keepSelectedAp"] = true
+	return data
 
 
 static func from_data(value: Variant) -> ScenarioClassicInvocationRecord:
-	if not ScenarioExecutionWire.fields(value, ["mode", "phase", "cursor", "nativeSlot", "positionProgramId", "entryProgramId", "placedTriggerId", "completion", "positionKind", "context", "encounterExit", "secondaryDoor", "noSecondDoor", "returnedEarly", "returnValue", "encounterReload", "encounterSaveId", "queuedSource"]):
+	if not value is Dictionary:
 		return null
 	var data: Dictionary = value
+	var required: Array[String] = ["mode", "phase", "cursor", "nativeSlot", "positionProgramId", "entryProgramId", "placedTriggerId", "completion", "positionKind", "context", "encounterExit", "secondaryDoor", "noSecondDoor", "returnedEarly", "returnValue", "encounterReload", "encounterSaveId", "queuedSource"]
+	var has_keep := data.has("keepSelectedAp")
+	if has_keep:
+		required.append("keepSelectedAp")
+	if not ScenarioExecutionWire.fields(data, required):
+		return null
+	if has_keep and (not data["keepSelectedAp"] is bool or data["keepSelectedAp"] != true):
+		return null
 	var restored_mode := ScenarioExecutionWire.integer(data["mode"], Mode.PLACED, Mode.DEBUG)
 	var restored_phase := ScenarioExecutionWire.integer(data["phase"], Phase.ENTRY, Phase.COMPLETE)
 	if restored_mode < 0 or restored_phase < 0 or not data["positionProgramId"] is String or not data["entryProgramId"] is String or not data["placedTriggerId"] is String:
@@ -54,6 +66,8 @@ static func from_data(value: Variant) -> ScenarioClassicInvocationRecord:
 	if not result.placed_trigger_id.is_empty() and result.mode != Mode.PLACED: return null
 	if result.completion.exit_path != ScenarioNativeCompletion.Exit.NONE and result.phase != Phase.COMPLETE: return null
 	if result.completion.remove_selected_ap and result.placed_trigger_id.is_empty(): return null
+	result.keep_selected_ap = has_keep
+	if result.keep_selected_ap and (result.mode != Mode.PLACED or result.placed_trigger_id.is_empty()): return null
 	var code_kind := ScenarioExecutionWire.integer(data["positionKind"], ScenarioClassicProgramState.Kind.PROGRAM, ScenarioClassicProgramState.Kind.KEEP_CODES)
 	if code_kind < 0: return null
 	result.position_kind = code_kind as ScenarioClassicProgramState.Kind

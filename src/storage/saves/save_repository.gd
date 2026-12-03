@@ -543,12 +543,17 @@ func _incompatible_schema_message(path: String) -> String:
 
 
 func _incompatible_schema_message_for_data(data: Variant) -> String:
-	if not data is Dictionary or data.get("format") != SaveEnvelope.FORMAT:
+	if not data is Dictionary:
 		return ""
-	var version: Variant = data.get("formatVersion")
-	if version is float and is_equal_approx(version, round(version)):
-		version = int(version)
-	if not version is int or version in [5, 6, 7, 8, SaveEnvelope.FORMAT_VERSION]:
+	var dict: Dictionary = data
+	if dict.get("format") != SaveEnvelope.FORMAT:
+		return ""
+	var version: Variant = dict.get("formatVersion")
+	if version is float:
+		var fv: float = version
+		if is_equal_approx(fv, roundf(fv)):
+			version = int(fv)
+	if not version is int or version in [5, 6, 7, 8, 9, SaveEnvelope.FORMAT_VERSION]:
 		return ""
 	return "Save format v%d is incompatible with Realmz Rebuilt save v%d." % [version, SaveEnvelope.FORMAT_VERSION]
 

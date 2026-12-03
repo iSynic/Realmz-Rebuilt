@@ -89,25 +89,28 @@ var items: Array[ItemView] = []
 var spells: Array[SpellView] = []
 var scrolls: Array[SpellScrollView] = []
 var fast_spells: Array[FastSpellBindingView] = []
+var implied_condition_mask: int = 0
 
 
 func _init(character: CharacterState, content: RealmzContent = null, reusable: CharacterView = null, rebuild_inventory: bool = true, rebuild_magic: bool = true) -> void:
 	if character == null:
 		return
-	var can_reuse_static := reusable != null and reusable.id == character.id and reusable.race_id == character.race_id and reusable.caste_id == character.caste_id and reusable.age_group == character.age_group
-	_populate_identity(character, content, reusable, can_reuse_static)
-	_populate_statistics(character, reusable, can_reuse_static)
-	_populate_traits(character, reusable, can_reuse_static)
+	var defs: Dictionary = content.status_effects if content != null else {}
+	var can_reuse_static := reusable != null and character.active_effects.is_empty() and reusable.implied_condition_mask == 0 and reusable.id == character.id and reusable.race_id == character.race_id and reusable.caste_id == character.caste_id and reusable.age_group == character.age_group
+	_populate_identity(character, content, defs, reusable, can_reuse_static)
+	_populate_statistics(character, content, defs, reusable, can_reuse_static)
+	_populate_traits(character, defs, reusable, can_reuse_static)
 	_populate_items_and_magic(character, content, reusable, can_reuse_static, rebuild_inventory, rebuild_magic)
 
 
-func _populate_identity(character: CharacterState, content: RealmzContent, reusable: CharacterView, can_reuse_static: bool) -> void:
+func _populate_identity(character: CharacterState, content: RealmzContent, defs: Dictionary, reusable: CharacterView, can_reuse_static: bool) -> void:
+	var worn := _worn_definitions_if_suppressed(character, content, defs)
 	id = character.id
 	name = character.name
 	current_health = character.current_health
-	maximum_health = character.maximum_health
+	maximum_health = ActorEffectiveState.character_stat(character, &"maximum_health", defs, worn)
 	spell_points = character.spell_points
-	maximum_spell_points = character.maximum_spell_points
+	maximum_spell_points = ActorEffectiveState.character_stat(character, &"maximum_spell_points", defs, worn)
 	level = character.level
 	experience = character.experience
 	age_days = character.age_days
@@ -139,30 +142,31 @@ func _populate_identity(character: CharacterState, content: RealmzContent, reusa
 			_populate_caste_details(caste)
 
 
-func _populate_statistics(character: CharacterState, reusable: CharacterView, can_reuse_static: bool) -> void:
+func _populate_statistics(character: CharacterState, content: RealmzContent, defs: Dictionary, reusable: CharacterView, can_reuse_static: bool) -> void:
+	var worn := _worn_definitions_if_suppressed(character, content, defs)
 	gender = character.gender
 	gender_name = "Male" if gender == 1 else "Female"
-	portrait_id = character.portrait_id
-	combat_icon_id = character.combat_icon_id
-	brawn = character.brawn
-	knowledge = character.knowledge
-	judgment = character.judgment
-	agility = character.agility
-	vitality = character.vitality
-	luck = character.luck
-	armor = character.armor
-	to_hit = character.to_hit
-	dodge = character.dodge
-	missile = character.missile
-	two_hand = character.two_hand
-	hand_to_hand = character.hand_to_hand
-	damage_bonus = character.damage_bonus
-	magic_resistance = character.magic_resistance
-	normal_attacks = character.normal_attacks
-	attacks_per_round = _attacks_per_round(character.normal_attacks + character.attack_bonus)
+	portrait_id = ActorEffectiveState.character_portrait_id(character, defs)
+	combat_icon_id = ActorEffectiveState.character_combat_icon_id(character, defs)
+	brawn = ActorEffectiveState.character_stat(character, &"brawn", defs, worn)
+	knowledge = ActorEffectiveState.character_stat(character, &"knowledge", defs, worn)
+	judgment = ActorEffectiveState.character_stat(character, &"judgment", defs, worn)
+	agility = ActorEffectiveState.character_stat(character, &"agility", defs, worn)
+	vitality = ActorEffectiveState.character_stat(character, &"vitality", defs, worn)
+	luck = ActorEffectiveState.character_stat(character, &"luck", defs, worn)
+	armor = ActorEffectiveState.character_stat(character, &"armor", defs, worn)
+	to_hit = ActorEffectiveState.character_stat(character, &"to_hit", defs, worn)
+	dodge = ActorEffectiveState.character_stat(character, &"dodge", defs, worn)
+	missile = ActorEffectiveState.character_stat(character, &"missile", defs, worn)
+	two_hand = ActorEffectiveState.character_stat(character, &"two_hand", defs, worn)
+	hand_to_hand = ActorEffectiveState.character_stat(character, &"hand_to_hand", defs, worn)
+	damage_bonus = ActorEffectiveState.character_stat(character, &"damage_bonus", defs, worn)
+	magic_resistance = ActorEffectiveState.character_stat(character, &"magic_resistance", defs, worn)
+	normal_attacks = ActorEffectiveState.character_stat(character, &"normal_attacks", defs, worn)
+	attacks_per_round = _attacks_per_round(normal_attacks + ActorEffectiveState.character_stat(character, &"attack_bonus", defs, worn))
 	spellcaster_type = character.spellcaster_type
 	movement = character.movement
-	maximum_movement = character.maximum_movement
+	maximum_movement = ActorEffectiveState.character_stat(character, &"maximum_movement", defs, worn)
 	carried_load = character.carried_load
 	maximum_load = character.maximum_load
 	traitor = character.traitor
@@ -173,6 +177,7 @@ func _populate_statistics(character: CharacterState, reusable: CharacterView, ca
 	prestige_penalty = character.prestige_penalty
 	prestige = lifetime_record.prestige(prestige_penalty)
 	condition_values = character.conditions.values()
+	implied_condition_mask = _buildimplied_condition_mask(character, defs)
 	_refresh_display_bonuses(0)
 	for index: int in condition_values.size():
 		var amount: int = condition_values[index]
@@ -180,7 +185,7 @@ func _populate_statistics(character: CharacterState, reusable: CharacterView, ca
 			conditions.append(CharacterMetricView.new(StringName("condition-%d" % index), index, _label_at(CONDITION_NAMES, index, "Classic condition %d" % (index + 1)), amount, "Permanent" if amount < 0 else "Value %d" % amount))
 
 
-func _populate_traits(character: CharacterState, reusable: CharacterView, can_reuse_static: bool) -> void:
+func _populate_traits(character: CharacterState, defs: Dictionary, reusable: CharacterView, can_reuse_static: bool) -> void:
 	if can_reuse_static:
 		save_values.assign(reusable.save_values)
 		saving_throws.assign(reusable.saving_throws)
@@ -188,7 +193,7 @@ func _populate_traits(character: CharacterState, reusable: CharacterView, can_re
 		abilities.assign(reusable.abilities)
 	else:
 		for index: int in 8:
-			var amount := character.save_value(index)
+			var amount := ActorEffectiveState.character_save(character, index, defs)
 			save_values.append(amount)
 			saving_throws.append(CharacterMetricView.new(StringName("save-%d" % index), index, SAVE_NAMES[index], amount))
 		for index: int in 12:
@@ -230,7 +235,7 @@ static func _spell_view_by_id(source: Array[SpellView], spell_id: String) -> Spe
 
 
 static func refreshed_status(character: CharacterState, content: RealmzContent, previous: CharacterView, equipment: CharacterCombatEquipment, refresh_magic: bool, structural_magic_refresh: bool = false) -> CharacterView:
-	if previous == null or previous.race_id != character.race_id or previous.caste_id != character.caste_id or previous.age_group != character.age_group:
+	if previous == null or not character.active_effects.is_empty() or previous.implied_condition_mask != 0 or previous.race_id != character.race_id or previous.caste_id != character.caste_id or previous.age_group != character.age_group:
 		var rebuilt := CharacterView.new(character, content, previous, false, refresh_magic)
 		rebuilt.apply_equipment(equipment)
 		return rebuilt
@@ -339,6 +344,7 @@ func _copy_statistics_from(source: CharacterView) -> void:
 	prestige_penalty = source.prestige_penalty
 	lifetime_record = source.lifetime_record
 	record_available = source.record_available
+	implied_condition_mask = source.implied_condition_mask
 
 
 func _copy_components_from(source: CharacterView) -> void:
@@ -362,7 +368,7 @@ func _copy_components_from(source: CharacterView) -> void:
 
 
 func populate_magic(character: CharacterState, content: RealmzContent, reusable: CharacterView = null) -> void:
-	for spell_id: String in character.known_spells():
+	for spell_id: String in ActorEffectiveState.character_known_spells(character, content.magic, content.status_effects):
 		var definition := content.magic.spell_by_id(spell_id)
 		if definition != null:
 			var previous_spell := _spell_view_by_id(reusable.spells, spell_id) if reusable != null else null
@@ -388,29 +394,62 @@ func apply_equipment(equipment: CharacterCombatEquipment) -> void:
 
 func _refresh_display_bonuses(equipped_damage: int) -> void:
 	attack_bonus = to_hit + 5 * equipped_damage
-	attack_bonus += 15 if _condition(ConditionRules.STRONG) != 0 else 0
-	attack_bonus -= 15 if _condition(ConditionRules.SLOW) != 0 else 0
-	attack_bonus -= 10 if _condition(ConditionRules.CONFUSED) != 0 else 0
-	attack_bonus -= 15 if _condition(ConditionRules.BLIND) != 0 else 0
-	attack_bonus += 5 if _condition(ConditionRules.MAGIC_AURA) != 0 else 0
-	attack_bonus -= 5 if _condition(ConditionRules.CURSED) != 0 else 0
-	attack_bonus -= absi(_condition(ConditionRules.TANGLED))
-	attack_bonus -= absi(_condition(ConditionRules.HINDERED_ATTACKS))
+	attack_bonus += 15 if _has_condition(ConditionRules.STRONG) else 0
+	attack_bonus -= 15 if _has_condition(ConditionRules.SLOW) else 0
+	attack_bonus -= 10 if _has_condition(ConditionRules.CONFUSED) else 0
+	attack_bonus -= 15 if _has_condition(ConditionRules.BLIND) else 0
+	attack_bonus += 5 if _has_condition(ConditionRules.MAGIC_AURA) else 0
+	attack_bonus -= 5 if _has_condition(ConditionRules.CURSED) else 0
+	attack_bonus -= _condition_magnitude(ConditionRules.TANGLED)
+	attack_bonus -= _condition_magnitude(ConditionRules.HINDERED_ATTACKS)
 	defense_bonus = armor
-	defense_bonus += 10 if _condition(ConditionRules.INVISIBLE) != 0 else 0
-	defense_bonus -= 15 if _condition(ConditionRules.SLOW) != 0 else 0
-	defense_bonus -= 10 if _condition(ConditionRules.CONFUSED) != 0 else 0
-	defense_bonus -= 15 if _condition(ConditionRules.BLIND) != 0 else 0
-	defense_bonus += 5 if _condition(ConditionRules.MAGIC_AURA) != 0 else 0
-	defense_bonus -= 5 if _condition(ConditionRules.CURSED) != 0 else 0
-	defense_bonus -= absi(_condition(ConditionRules.TANGLED))
-	defense_bonus -= absi(_condition(ConditionRules.HINDERED_DEFENSE))
-	defense_bonus += absi(_condition(ConditionRules.DEFENSE_BONUS))
-	defense_bonus += 2 * absi(_condition(ConditionRules.SHIELD_FROM_HITS))
+	defense_bonus += 10 if _has_condition(ConditionRules.INVISIBLE) else 0
+	defense_bonus -= 15 if _has_condition(ConditionRules.SLOW) else 0
+	defense_bonus -= 10 if _has_condition(ConditionRules.CONFUSED) else 0
+	defense_bonus -= 15 if _has_condition(ConditionRules.BLIND) else 0
+	defense_bonus += 5 if _has_condition(ConditionRules.MAGIC_AURA) else 0
+	defense_bonus -= 5 if _has_condition(ConditionRules.CURSED) else 0
+	defense_bonus -= _condition_magnitude(ConditionRules.TANGLED)
+	defense_bonus -= _condition_magnitude(ConditionRules.HINDERED_DEFENSE)
+	defense_bonus += _condition_magnitude(ConditionRules.DEFENSE_BONUS)
+	defense_bonus += 2 * _condition_magnitude(ConditionRules.SHIELD_FROM_HITS)
 
 
 func _condition(index: int) -> int:
 	return condition_values[index] if index >= 0 and index < condition_values.size() else 0
+
+
+func _has_condition(index: int) -> bool:
+	return _condition(index) != 0 or (implied_condition_mask & (1 << index)) != 0
+
+
+func _condition_magnitude(index: int) -> int:
+	var raw := absi(_condition(index))
+	if raw > 0:
+		return raw
+	return 1 if (implied_condition_mask & (1 << index)) != 0 else 0
+
+
+static func _worn_definitions_if_suppressed(character: CharacterState, content: RealmzContent, defs: Dictionary) -> Array[ItemDefinition]:
+	if content == null or not ActorEffectiveState.is_character_equipment_suppressed(character, defs):
+		return []
+	var worn: Array[ItemDefinition] = []
+	for item: ItemInstance in character.inventory():
+		if item != null and item.equipped:
+			var definition := content.items.item_by_id(item.definition_id)
+			if definition != null:
+				worn.append(definition)
+	return worn
+
+
+static func _buildimplied_condition_mask(character: CharacterState, defs: Dictionary) -> int:
+	if character == null or character.active_effects.is_empty():
+		return 0
+	var mask: int = 0
+	for slot: int in 40:
+		if ActorEffectiveState.has_character_condition(character, slot, defs) and not character.conditions.is_active(slot):
+			mask |= (1 << slot)
+	return mask
 
 
 func _populate_race_details(race: RaceDefinition) -> void:

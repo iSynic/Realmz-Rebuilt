@@ -20,6 +20,14 @@ func replace_actor_registry(actor_ids: Array[String], roster: CombatRosterState)
 		_actor_ids[actor_id] = true
 		if roster != null and roster.monster_by_id(actor_id) != null:
 			_monster_ids[actor_id] = true
+	_prune_stale_actors()
+
+
+func _prune_stale_actors() -> void:
+	for table: Dictionary in [_weapon_modes, _guarding, _retreated, _attacked, _bleeding, _turned_undead]:
+		for key: Variant in table.keys():
+			if not _actor_ids.has(key):
+				table.erase(key)
 
 
 func set_character_weapon_mode(actor_id: String, mode: StringName) -> bool:

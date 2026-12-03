@@ -16,7 +16,7 @@ class NoncombatEffectRoll:
 		saved = did_save
 		terminal_resolution = terminal
 
-func resolve_field_spell(caster: CharacterState, targets: Array[CharacterState], spell: SpellDefinition, power_level: int, rng: RealmzRng, castes: Array[CasteDefinition] = [], races: Array[RaceDefinition] = [], spend_spell_points: bool = true, allow_empty: bool = false, item_definitions: Array[ItemDefinition] = [], ally_targets: Array[MonsterState] = [], ally_definitions: Array[MonsterDefinition] = []) -> GroupSpellResolution:
+func resolve_field_spell(caster: CharacterState, targets: Array[CharacterState], spell: SpellDefinition, power_level: int, rng: RealmzRng, castes: Array[CasteDefinition] = [], races: Array[RaceDefinition] = [], spend_spell_points: bool = true, allow_empty: bool = false, item_definitions: Array[ItemDefinition] = [], ally_targets: Array[MonsterState] = [], ally_definitions: Array[MonsterDefinition] = [], definitions: Dictionary = {}) -> GroupSpellResolution:
 	if caster == null or spell == null or rng == null or power_level < 1 or ally_targets.size() != ally_definitions.size() or not allow_empty and targets.is_empty() and ally_targets.is_empty():
 		return null
 	if not castes.is_empty() and castes.size() != targets.size() or not races.is_empty() and races.size() != targets.size():
@@ -42,10 +42,10 @@ func resolve_field_spell(caster: CharacterState, targets: Array[CharacterState],
 		var target := targets[index]
 		var caste: CasteDefinition = null if castes.is_empty() else castes[index]
 		var race: RaceDefinition = null if races.is_empty() else races[index]
-		var resolution := _resolve_noncombat_character_effect(target, spell, power_level, 0, false, rng, caste, race, duration, damage, "%s.%s" % [tag_prefix, target.id], item_definitions)
+		var resolution := _resolve_noncombat_character_effect(target, spell, power_level, 0, false, rng, caste, race, duration, damage, "%s.%s" % [tag_prefix, target.id], item_definitions, definitions)
 		result.append_target(target.id, &"character", resolution)
 	for index: int in ally_targets.size():
-		var ally_resolution := _resolve_character_spell_monster_target(caster, ally_targets[index], ally_definitions[index], spell, power_level, 0, damage, duration, 0, rng, null, 0, false, true)
+		var ally_resolution := _resolve_character_spell_monster_target(caster, ally_targets[index], ally_definitions[index], spell, power_level, 0, damage, duration, 0, rng, null, 0, false, true, definitions)
 		result.append_target(ally_targets[index].id, &"monster", ally_resolution)
 	return result
 
@@ -86,16 +86,16 @@ func _classic_scenario_roll(low: int, high: int, power_low: int, power_high: int
 	return value
 
 
-func resolve_scenario_spell(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, caste: CasteDefinition = null, race: RaceDefinition = null) -> SpellResolution:
+func resolve_scenario_spell(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, caste: CasteDefinition = null, race: RaceDefinition = null, definitions: Dictionary = {}) -> SpellResolution:
 	if target == null or spell == null or rng == null or power_level < 0:
 		return null
 	var tag_prefix := "scenario-spell.%d.%s" % [spell.classic_id, target.id]
 	var duration := _scaled_roll(spell.duration_min, spell.duration_max, spell.power_duration_min, spell.power_duration_max, power_level, rng, StringName("%s.duration" % tag_prefix))
 	var damage := _scaled_roll(spell.damage_min, spell.damage_max, spell.power_damage_min, spell.power_damage_max, power_level, rng, StringName("%s.damage" % tag_prefix))
-	return _resolve_noncombat_character_effect(target, spell, power_level, extra_save_adjust, force_affect, rng, caste, race, duration, damage, tag_prefix)
+	return _resolve_noncombat_character_effect(target, spell, power_level, extra_save_adjust, force_affect, rng, caste, race, duration, damage, tag_prefix, [], definitions)
 
 
-func resolve_scenario_group_spell(targets: Array[CharacterState], spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, castes: Array[CasteDefinition] = [], races: Array[RaceDefinition] = []) -> GroupSpellResolution:
+func resolve_scenario_group_spell(targets: Array[CharacterState], spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, castes: Array[CasteDefinition] = [], races: Array[RaceDefinition] = [], definitions: Dictionary = {}) -> GroupSpellResolution:
 	if spell == null or rng == null or power_level < 0 or targets.is_empty() or not castes.is_empty() and castes.size() != targets.size() or not races.is_empty() and races.size() != targets.size():
 		return null
 	for target: CharacterState in targets:
@@ -109,39 +109,39 @@ func resolve_scenario_group_spell(targets: Array[CharacterState], spell: SpellDe
 		var target := targets[index]
 		var caste: CasteDefinition = null if castes.is_empty() else castes[index]
 		var race: RaceDefinition = null if races.is_empty() else races[index]
-		result.append_target(target.id, &"character", _resolve_noncombat_character_effect(target, spell, power_level, extra_save_adjust, force_affect, rng, caste, race, duration, damage, "%s.%s" % [tag_prefix, target.id]))
+		result.append_target(target.id, &"character", _resolve_noncombat_character_effect(target, spell, power_level, extra_save_adjust, force_affect, rng, caste, race, duration, damage, "%s.%s" % [tag_prefix, target.id], [], definitions))
 	return result
 
 
-func _resolve_noncombat_character_effect(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, caste: CasteDefinition, race: RaceDefinition, duration: int, damage: int, tag_prefix: String, item_definitions: Array[ItemDefinition] = []) -> SpellResolution:
+func _resolve_noncombat_character_effect(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, caste: CasteDefinition, race: RaceDefinition, duration: int, damage: int, tag_prefix: String, item_definitions: Array[ItemDefinition] = [], definitions: Dictionary = {}) -> SpellResolution:
 	var special := absi(spell.special)
 	if special == 62:
 		return _remove_curse_character(target, 0, duration, item_definitions, race)
-	var roll := _apply_noncombat_save_and_protection(target, spell, power_level, extra_save_adjust, force_affect, rng, duration, damage, tag_prefix)
+	var roll := _apply_noncombat_save_and_protection(target, spell, power_level, extra_save_adjust, force_affect, rng, duration, damage, tag_prefix, definitions)
 	if roll.terminal_resolution != null:
 		return roll.terminal_resolution
 	damage = roll.damage
 	_apply_noncombat_condition(target, spell, duration)
-	damage = _apply_noncombat_special(target, spell, caste, rng, tag_prefix, duration, damage)
+	damage = _apply_noncombat_special(target, spell, caste, rng, tag_prefix, duration, damage, definitions)
 	var aging := _resolve_noncombat_aging(target, spell, power_level, duration, race, caste, rng, tag_prefix)
-	_apply_noncombat_health(target, damage)
+	_apply_noncombat_health(target, damage, definitions)
 	var result := SpellResolution.new(true, false, roll.saved, 0, damage, duration, target.current_health <= -10)
 	result.cleared_condition = condition_cure_index(spell) if special > 99 else -1
 	result.aging = aging
 	return result
 
 
-func _apply_noncombat_save_and_protection(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, duration: int, damage: int, tag_prefix: String) -> NoncombatEffectRoll:
+func _apply_noncombat_save_and_protection(target: CharacterState, spell: SpellDefinition, power_level: int, extra_save_adjust: int, force_affect: bool, rng: RealmzRng, duration: int, damage: int, tag_prefix: String, definitions: Dictionary = {}) -> NoncombatEffectRoll:
 	var damage_type := absi(spell.damage_type)
 	var saved := false
 	if damage_type > 0 and damage_type < 8 and not force_affect and spell.cannot < 2:
-		var save_target := target.save_value(damage_type) + power_level * (spell.save_adjust + extra_save_adjust) + spell.save_bonus
+		var save_target := ActorEffectiveState.character_save(target, damage_type, definitions) + power_level * (spell.save_adjust + extra_save_adjust) + spell.save_bonus
 		saved = rng.draw(100, StringName("%s.save" % tag_prefix)) <= save_target
 		if saved:
 			if damage == 0:
 				return NoncombatEffectRoll.new(0, true, SpellResolution.new(true, false, true, 0, 0, duration))
 			damage /= 2
-	if damage != 0 and damage_type > 0 and damage_type <= 6 and target.conditions.is_active(ConditionRules.FIRE_PROTECTION + damage_type - 1):
+	if damage != 0 and damage_type > 0 and damage_type <= 6 and ActorEffectiveState.has_character_condition(target, ConditionRules.FIRE_PROTECTION + damage_type - 1, definitions):
 		damage /= 2
 	return NoncombatEffectRoll.new(damage, saved)
 
@@ -159,7 +159,7 @@ func _apply_noncombat_condition(target: CharacterState, spell: SpellDefinition, 
 			target.conditions.set_value(cured_condition, 0)
 
 
-func _apply_noncombat_special(target: CharacterState, spell: SpellDefinition, caste: CasteDefinition, rng: RealmzRng, tag_prefix: String, duration: int, damage: int) -> int:
+func _apply_noncombat_special(target: CharacterState, spell: SpellDefinition, caste: CasteDefinition, rng: RealmzRng, tag_prefix: String, duration: int, damage: int, definitions: Dictionary = {}) -> int:
 	var special := absi(spell.special)
 	if special == 28:
 		damage = duration
@@ -169,12 +169,12 @@ func _apply_noncombat_special(target: CharacterState, spell: SpellDefinition, ca
 		3, 7:
 			target.movement /= 2
 		10:
-			if target.conditions.value(ConditionRules.ANIMATED) < 0:
+			if ActorEffectiveState.character_condition_value(target, ConditionRules.ANIMATED, definitions) < 0:
 				target.conditions.set_value(ConditionRules.POISONED, 0)
 		26:
 			if target.current_health < -9:
 				target.conditions.set_value(ConditionRules.ANIMATED, -1)
-			target.current_health = int(float(target.maximum_health) / 4.0)
+			target.current_health = int(float(ActorEffectiveState.character_stat(target, &"maximum_health", definitions)) / 4.0)
 		27, 49:
 			damage = 10 + target.current_health
 			if special == 27:
@@ -185,7 +185,7 @@ func _apply_noncombat_special(target: CharacterState, spell: SpellDefinition, ca
 		57:
 			damage = -damage
 		59:
-			target.spell_points = mini(target.maximum_spell_points, target.spell_points + damage)
+			target.spell_points = mini(ActorEffectiveState.character_stat(target, &"maximum_spell_points", definitions), target.spell_points + damage)
 			damage = 0
 		60:
 			target.spell_points = maxi(0, target.spell_points - damage)
@@ -193,7 +193,7 @@ func _apply_noncombat_special(target: CharacterState, spell: SpellDefinition, ca
 		61:
 			target.conditions.clear_positive()
 		64:
-			if not target.conditions.is_active(ConditionRules.TURNED_TO_STONE) and (target.current_health < -9 or target.conditions.is_active(ConditionRules.ANIMATED)):
+			if not ActorEffectiveState.has_character_condition(target, ConditionRules.TURNED_TO_STONE, definitions) and (target.current_health < -9 or ActorEffectiveState.has_character_condition(target, ConditionRules.ANIMATED, definitions)):
 				target.conditions.set_value(ConditionRules.ANIMATED, 0)
 				target.current_health = -9
 		66:
@@ -218,8 +218,8 @@ func _resolve_noncombat_aging(target: CharacterState, spell: SpellDefinition, po
 	return null
 
 
-func _apply_noncombat_health(target: CharacterState, damage: int) -> void:
+func _apply_noncombat_health(target: CharacterState, damage: int, definitions: Dictionary = {}) -> void:
 	if damage < 0:
-		target.current_health = mini(target.maximum_health, target.current_health - damage)
+		target.current_health = mini(ActorEffectiveState.character_stat(target, &"maximum_health", definitions), target.current_health - damage)
 	elif damage > 0 and target.current_health >= 0 and target.current_health > -10:
 		target.current_health -= damage

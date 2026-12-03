@@ -21,9 +21,9 @@ class CombatEquipmentSummary extends CharacterCombatEquipment:
 	var has_negative_armor: bool = false
 
 
-func _init(inventory_rules: InventoryRules, character_rules: CharacterRules) -> void:
-	_inventory = inventory_rules
-	_characters = character_rules
+func _init(inventory_rules: InventoryRules = null, character_rules: CharacterRules = null) -> void:
+	_inventory = inventory_rules if inventory_rules != null else InventoryRules.new()
+	_characters = character_rules if character_rules != null else CharacterRules.new()
 
 
 ## Callers pass one immutable catalog array across a whole projection, so the
@@ -57,11 +57,13 @@ func can_equip(character: CharacterState, item: ItemDefinition) -> bool:
 	return true
 
 
-func classic_equip_probe(character: CharacterState, instance: ItemInstance, item: ItemDefinition, race: RaceDefinition, caste: CasteDefinition, party: Array[CharacterState], definitions: Array[ItemDefinition], extra_category: int = -1) -> InventoryActionProbe:
+func classic_equip_probe(character: CharacterState, instance: ItemInstance, item: ItemDefinition, race: RaceDefinition, caste: CasteDefinition, party: Array[CharacterState], definitions: Array[ItemDefinition], extra_category: int = -1, status_effects: Dictionary = {}) -> InventoryActionProbe:
 	if character == null or instance == null or item == null or instance.definition_id != item.id:
 		return InventoryActionProbe.block("The carried item is unavailable.")
 	if instance.equipped:
 		return InventoryActionProbe.block("This item is already equipped.")
+	if ActorEffectiveState.is_character_equipment_suppressed(character, status_effects) or ActorEffectiveState.is_character_equipment_slot_locked(character, StatusEffectDefinition.slot_for_item_type(item.item_type), status_effects):
+		return InventoryActionProbe.block("An active form prevents changing this equipment slot.")
 	var use_probe := _inventory.classic_use_probe(character, item, race, caste, extra_category)
 	if not use_probe.allowed:
 		return use_probe
@@ -75,11 +77,13 @@ func classic_equip_probe(character: CharacterState, instance: ItemInstance, item
 	return _equipment_slot_probe(character, item, definitions)
 
 
-func classic_unequip_probe(character: CharacterState, instance: ItemInstance, item: ItemDefinition, definitions: Array[ItemDefinition]) -> InventoryActionProbe:
+func classic_unequip_probe(character: CharacterState, instance: ItemInstance, item: ItemDefinition, definitions: Array[ItemDefinition], status_effects: Dictionary = {}) -> InventoryActionProbe:
 	if character == null or instance == null or item == null or instance.definition_id != item.id:
 		return InventoryActionProbe.block("The carried item is unavailable.")
 	if not instance.equipped:
 		return InventoryActionProbe.block("This item is not equipped.")
+	if ActorEffectiveState.is_character_equipment_suppressed(character, status_effects) or ActorEffectiveState.is_character_equipment_slot_locked(character, StatusEffectDefinition.slot_for_item_type(item.item_type), status_effects):
+		return InventoryActionProbe.block("An active form prevents changing this equipment slot.")
 	if not item.cursed_item_id.is_empty():
 		return InventoryActionProbe.block("This cursed item cannot be removed.")
 	if absi(item.item_type) == 10:
@@ -91,8 +95,8 @@ func classic_unequip_probe(character: CharacterState, instance: ItemInstance, it
 	return InventoryActionProbe.permit()
 
 
-func equip_classic(character: CharacterState, instance: ItemInstance, item: ItemDefinition, race: RaceDefinition, caste: CasteDefinition, party: Array[CharacterState], definitions: Array[ItemDefinition], party_conditions: ConditionSet = null, extra_category: int = -1) -> InventoryActionProbe:
-	var probe := classic_equip_probe(character, instance, item, race, caste, party, definitions, extra_category)
+func equip_classic(character: CharacterState, instance: ItemInstance, item: ItemDefinition, race: RaceDefinition, caste: CasteDefinition, party: Array[CharacterState], definitions: Array[ItemDefinition], party_conditions: ConditionSet = null, extra_category: int = -1, status_effects: Dictionary = {}) -> InventoryActionProbe:
+	var probe := classic_equip_probe(character, instance, item, race, caste, party, definitions, extra_category, status_effects)
 	if not probe.allowed:
 		return probe
 	character.equipment_order.record_equipped(instance, character.inventory())
@@ -102,8 +106,8 @@ func equip_classic(character: CharacterState, instance: ItemInstance, item: Item
 	return probe
 
 
-func unequip_classic(character: CharacterState, instance: ItemInstance, item: ItemDefinition, definitions: Array[ItemDefinition], race: RaceDefinition = null, party_conditions: ConditionSet = null) -> InventoryActionProbe:
-	var probe := classic_unequip_probe(character, instance, item, definitions)
+func unequip_classic(character: CharacterState, instance: ItemInstance, item: ItemDefinition, definitions: Array[ItemDefinition], race: RaceDefinition = null, party_conditions: ConditionSet = null, status_effects: Dictionary = {}) -> InventoryActionProbe:
+	var probe := classic_unequip_probe(character, instance, item, definitions, status_effects)
 	if probe.allowed:
 		character.equipment_order.record_unequipped(instance, character.inventory())
 		_apply_remove_effects(character, item, race, definitions, party_conditions)
@@ -131,27 +135,37 @@ func equip(character: CharacterState, instance_id: String, definition: ItemDefin
 	return false
 
 
-func combat_equipment(character: CharacterState, definitions: Array[ItemDefinition]) -> CharacterCombatEquipment:
+func combat_equipment(character: CharacterState, definitions: Array[ItemDefinition], status_effects: Dictionary = {}) -> CharacterCombatEquipment:
 	if character == null:
 		var invalid := CharacterCombatEquipment.new()
 		invalid.reject(&"invalid_character", "Combat equipment requires a character.")
 		return invalid
 	var definitions_by_id := _definition_lookup(definitions)
+	if ActorEffectiveState.is_character_equipment_suppressed(character, status_effects):
+		var suppressed := CombatEquipmentSummary.new()
+		var worn := _ordered_equipped_definitions(character, definitions_by_id)
+		suppressed.effective_damage_bonus = ActorEffectiveState.character_stat(character, &"damage_bonus", status_effects, worn)
+		suppressed.effective_armor = ActorEffectiveState.character_stat(character, &"armor", status_effects, worn)
+		suppressed.effective_luck = ActorEffectiveState.character_stat(character, &"luck", status_effects, worn)
+		return suppressed
 	var summary := _summarize_equipment(character, definitions_by_id)
 	if not summary.valid:
 		return summary
 	if summary.equipped_count == 0:
-		summary.effective_damage_bonus = character.damage_bonus
-		summary.effective_armor = character.armor
-		summary.effective_luck = character.luck
+		summary.effective_damage_bonus = ActorEffectiveState.character_stat(character, &"damage_bonus", status_effects)
+		summary.effective_armor = ActorEffectiveState.character_stat(character, &"armor", status_effects)
+		summary.effective_luck = ActorEffectiveState.character_stat(character, &"luck", status_effects)
 		return summary
 	var ordered_definitions := _ordered_equipped_definitions(character, definitions_by_id)
-	summary.effective_damage_bonus = character.damage_bonus
-	summary.effective_armor = character.armor
+	var layer2_damage := character.damage_bonus
+	var layer2_armor := character.armor
 	for definition: ItemDefinition in ordered_definitions:
-		summary.effective_damage_bonus = mini(110, summary.effective_damage_bonus + definition.damage_bonus)
-		summary.effective_armor = maxi(0, summary.effective_armor + definition.armor_bonus)
-	summary.effective_luck = character.luck + summary.luck_sum
+		layer2_damage = mini(110, layer2_damage + definition.damage_bonus)
+		layer2_armor = maxi(0, layer2_armor + definition.armor_bonus)
+	var layer2_luck := character.luck + summary.luck_sum
+	summary.effective_damage_bonus = ActorEffectiveState.character_stat(character, &"damage_bonus", status_effects, [], layer2_damage)
+	summary.effective_armor = ActorEffectiveState.character_stat(character, &"armor", status_effects, [], layer2_armor)
+	summary.effective_luck = ActorEffectiveState.character_stat(character, &"luck", status_effects, [], layer2_luck)
 	return summary
 
 

@@ -43,6 +43,17 @@ func _init(context: CombatContext) -> void:
 func advance_turn(state: GameState, content: RealmzContent, rng: RealmzRng, events: Array[DomainEvent]) -> void:
 	if state == null or state.combat == null:
 		return
+	var ending_actor_id := state.combat.turns.active_actor_id()
+	if not ending_actor_id.is_empty() and content != null:
+		var ending_char := state.party.character_by_id(ending_actor_id)
+		var ending_mon := state.combat.roster.monster_by_id(ending_actor_id) if ending_char == null else null
+		var ending_alive := (ending_char != null and ending_char.current_health > 0) or (ending_mon != null and ending_mon.current_health > 0)
+		if ending_alive:
+			var actor_kind := &"character" if ending_char != null else &"monster"
+			if _context.hooks != null and _context.hooks.is_active():
+				_context.hooks.on_turn_end(state, content, actor_kind, ending_actor_id, state.combat.turns.round_number, rng, events)
+			if _context.status_effects != null:
+				_context.status_effects.tick_actor_turn_end(state, content, actor_kind, ending_actor_id, rng, events)
 	var round_advanced := state.combat.advance_turn()
 	after_turn_changed(state, content, rng, events, round_advanced)
 
@@ -208,10 +219,15 @@ func _commit_resumed_age_attack(state: GameState, content: RealmzContent, rng: R
 			return CombatFlowResult.failed(&"invalid_age_update_continuation", "The pending monster weapon condition no longer matches its saved boundary.")
 		target.conditions.set_value(result.pending.weapon_condition_index, result.pending.weapon_condition_after)
 	_context.actions().events().append_monster_physical_feedback(events, result.pending.physical_feedback_sound_id)
-	target.current_health -= result.pending.damage
-	if result.pending.damage > 0:
+	var applied_damage := result.pending.damage
+	if _context.hooks != null and _context.hooks.is_active() and applied_damage > 0:
+		applied_damage = maxi(0, _context.hooks.on_before_damage(state, content, "mon:" + result.pending.actor_id, "char:" + target.id, applied_damage, &"physical", false, rng, events))
+	target.current_health -= applied_damage
+	if applied_damage > 0:
 		result.combat.actor_statuses.mark_attacked(target.id)
 	result.defeated = target.current_health <= 0
+	if _context.hooks != null and _context.hooks.is_active() and (applied_damage > 0 or result.defeated):
+		_context.hooks.on_after_damage(state, content, "mon:" + result.pending.actor_id, "char:" + target.id, applied_damage, &"physical", result.defeated, rng, events)
 	_context.actions().mark_character_bleeding(state, target, result.defeated)
 	_context.automation().remove_defeated_position(result.combat, target.id, result.defeated)
 	var attack_index := maxi(0, result.combat.turns.active_turn.attack_index - 1) if result.combat.turns.active_turn != null and result.combat.pending_reaction == null else 0
@@ -246,7 +262,7 @@ func _continue_after_age_reaction(state: GameState, content: RealmzContent, rng:
 		if finish_if_resolved(state, content, events):
 			return CombatFlowResult.from_combat(state.combat, events, true)
 		return _context.automation().process_monster_turns(state, content, rng, events)
-	if reaction_kind == CombatReactionState.CHARACTER_MOVE and not CombatActivationConditions.automates(combat, state.party.character_by_id(mover_id)):
+	if reaction_kind == CombatReactionState.CHARACTER_MOVE and not CombatActivationConditions.automates(combat, state.party.character_by_id(mover_id), content.status_effects):
 		return CombatFlowResult.from_combat(state.combat, events)
 	return _context.automation().process_monster_turns(state, content, rng, events)
 
@@ -256,7 +272,7 @@ func ally_selection_payload(state: GameState, content: RealmzContent) -> Diction
 		return {}
 	var candidates: Array[Dictionary] = []
 	for monster: MonsterState in state.combat.roster.monsters():
-		if candidates.size() >= 32 or monster.current_health <= 0:
+		if candidates.size() >= 32 or monster.current_health <= 0 or not monster.companion_id.is_empty():
 			continue
 		var definition := content.combat.monster_by_id(monster.definition_id)
 		# Castle bodycount.c clears mandatory allies' hostility before selection.
@@ -469,6 +485,8 @@ func finish_if_resolved(state: GameState, content: RealmzContent, events: Array[
 	var combat := state.combat
 	if combat.completed:
 		return true
+	if _context.summoning() != null and content != null:
+		_context.summoning().companions.handle_defeated_companions(state, content, null, events)
 	combat.reconcile_classic_counters(state.party)
 	if combat.pending_operations.death_macro != null or combat.round_cursor != null or not combat.death_macros.pending_id().is_empty() or not combat.death_macros.actor_id().is_empty():
 		return false
@@ -502,7 +520,7 @@ func finish_classic_macro_victory(state: GameState, content: RealmzContent) -> C
 	return CombatFlowResult.from_combat(state.combat, events, true)
 
 
-func complete_battle(state: GameState, _content: RealmzContent, outcome: StringName, events: Array[DomainEvent]) -> void:
+func complete_battle(state: GameState, content: RealmzContent, outcome: StringName, events: Array[DomainEvent]) -> void:
 	var combat := state.combat
 	combat.round_cursor = null
 	combat.completed = true
@@ -510,6 +528,12 @@ func complete_battle(state: GameState, _content: RealmzContent, outcome: StringN
 	combat.turns.clear_active_turn()
 	state.last_battle_outcome = combat.outcome
 	restore_party_allegiance(state, events)
+	if _context.hooks != null and _context.hooks.is_active() and content != null:
+		_context.hooks.on_battle_end(state, content, outcome, null, events)
+	if _context.status_effects != null and content != null:
+		_context.status_effects.clear_combat_only_effects(state, content, null, events)
+	if _context.summoning() != null and content != null:
+		_context.summoning().companions.writeback_all_battle_companions(state, content, null, events)
 	events.append(DomainEvent.new(&"battle_completed", {"battleId": combat.battle_id, "outcome": String(combat.outcome)}))
 
 

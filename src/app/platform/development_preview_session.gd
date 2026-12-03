@@ -90,10 +90,32 @@ func _create_party(runtime: Variant) -> SessionStep:
 	var view: GameView = runtime.view()
 	if view.race_options.is_empty() or view.caste_options.is_empty():
 		return SessionStep.failed(view.revision, &"preview_party_unavailable", "The effective application catalog has no Race or Caste for the preview party.")
+	var race_id := view.race_options[0].id
+	var caste_ids := _preview_caste_ids(view.caste_options[0].id, race_id)
 	var members: Array[CharacterCreationSpec] = []
-	for member_name: String in PARTY_NAMES:
-		members.append(CharacterCreationSpec.new(member_name, view.race_options[0].id, view.caste_options[0].id, 1))
+	for index: int in PARTY_NAMES.size():
+		members.append(CharacterCreationSpec.new(PARTY_NAMES[index], race_id, caste_ids[index % caste_ids.size()], 1))
 	return runtime.submit_intent(PartyIntents.create(members))
+
+
+## Mixes the first caste with the first two that cast from level 1, so an author can
+## test weapons, spells and spell points in one preview. A catalog without such castes
+## keeps the uniform party.
+func _preview_caste_ids(first_caste_id: String, race_id: String) -> Array[String]:
+	var result: Array[String] = [first_caste_id]
+	var disciplines: Dictionary = {}
+	for caste: CasteDefinition in content.characters.caste_definitions():
+		if caste.id == first_caste_id or caste.progression == null:
+			continue
+		if not caste.eligible_race_ids.is_empty() and not caste.eligible_race_ids.has(race_id):
+			continue
+		var rows := caste.progression.spellcaster_rows()
+		for discipline: int in mini(3, rows.size()):
+			if rows[discipline].y == 1 and not disciplines.has(discipline) and result.size() < 3:
+				disciplines[discipline] = true
+				result.append(caste.id)
+				break
+	return result
 
 
 func _validate_target(package_content: RealmzContent, scenario_media: MediaSource) -> Array[String]:

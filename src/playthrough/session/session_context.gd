@@ -59,6 +59,7 @@ func begin(content_library: RealmzContent, initial_seed: int) -> void:
 	scenario_vm.configure(content.scenario)
 	classic_execution = ClassicExecutionState.new()
 	runtime_api = RealmzRuntimeApi.new(content, state, rng, scenario_action_state, rules, classic_execution)
+	_bind_rule_hooks()
 	session_continuation.clear()
 	battle_return_continuation.clear()
 	session_interaction = null
@@ -75,6 +76,7 @@ func restore(content_library: RealmzContent, candidate: SessionRestoreCandidate)
 	scenario_vm = candidate.scenario_vm
 	classic_execution = candidate.classic_execution
 	runtime_api = RealmzRuntimeApi.new(content, state, rng, scenario_action_state, rules, classic_execution)
+	_bind_rule_hooks()
 	session_continuation = candidate.continuation
 	battle_return_continuation = candidate.battle_return_continuation
 	session_interaction = candidate.session_interaction
@@ -91,10 +93,13 @@ func reset_scenario_execution() -> void:
 	scenario_vm.configure(content.scenario)
 	classic_execution = ClassicExecutionState.new()
 	runtime_api = RealmzRuntimeApi.new(content, state, rng, scenario_action_state, rules, classic_execution)
+	_bind_rule_hooks()
 
 
 func clear() -> void:
 	release_coordinators()
+	if rules != null:
+		rules.bind_hook_port(null)
 	session_continuation.clear()
 	battle_return_continuation.clear()
 	session_interaction = null
@@ -191,3 +196,17 @@ func money_kind(value: String) -> int:
 		"gems": return WealthState.Kind.GEMS
 		"jewelry": return WealthState.Kind.JEWELRY
 	return -1
+
+
+func rebuild_runtime_api() -> void:
+	runtime_api = RealmzRuntimeApi.new(content, state, rng, scenario_action_state, rules, classic_execution)
+	_bind_rule_hooks()
+
+
+func _bind_rule_hooks() -> void:
+	if rules == null:
+		return
+	if content != null and content.has_rule_hooks_capability and runtime_api != null:
+		rules.bind_hook_port(ScenarioRuleHookDispatcher.new(content, runtime_api, scenario_action_state, scenario_vm))
+	else:
+		rules.bind_hook_port(null)

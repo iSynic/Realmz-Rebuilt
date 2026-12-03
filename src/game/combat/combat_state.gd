@@ -156,8 +156,29 @@ func set_turn_order(order: Array[String]) -> void:
 
 
 func append_turn_actor(actor_id: String) -> void:
-	turns.append_turn_actor(actor_id)
+	turns.update_turn_actor(actor_id, true)
 	actor_statuses.replace_actor_registry(turns.turn_order(), roster)
+
+
+func remove_companion_actor(monster_id: String) -> bool:
+	if monster_id.is_empty():
+		return false
+	if battlefield != null:
+		battlefield.actors.remove_monster(monster_id, false)
+	var removed := roster.remove_monster(monster_id)
+	var removed_index := turns.update_turn_actor(monster_id, false)
+	actor_statuses.replace_actor_registry(turns.turn_order(), roster)
+	spell_runtime.on_turn_actor_removed(monster_id, removed_index, turns.turn_order().size())
+	if _classic_actor_counts.has(monster_id):
+		var previous: Array = _classic_actor_counts[monster_id]
+		var old_side: int = previous[0]
+		if old_side != 0:
+			classic_enemy_count = RealmzArithmetic.new().signed_8(classic_enemy_count - 1)
+		_classic_actor_counts.erase(monster_id)
+	for other: MonsterState in roster.monsters():
+		if other.target_id == monster_id:
+			other.target_id = ""
+	return removed or removed_index >= 0
 
 
 func advance_turn() -> bool:

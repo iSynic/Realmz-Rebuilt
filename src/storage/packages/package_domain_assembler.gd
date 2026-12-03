@@ -43,7 +43,13 @@ class WorldContent extends RefCounted:
 
 func assemble(manifest: Dictionary, content: Dictionary, world: Dictionary, scenario: Dictionary, media_assets: Array[MediaAsset] = [], trusted_install: bool = false, application_content: RealmzContent = null, application_media_assets: Array[MediaAsset] = []) -> RealmzContent:
 	clear_error()
-	var allow_deferred: bool = manifest.get("capabilities", []).has("realmz.scenario.deferred-references-v1")
+	var capabilities: Array = manifest.get("capabilities", [])
+	var allow_deferred: bool = capabilities.has("realmz.scenario.deferred-references-v1")
+	var has_status_effects_cap: bool = capabilities.has("realmz.scenario.status-effects-v1")
+	var has_rule_hooks_cap: bool = capabilities.has("realmz.scenario.rule-hooks-v1")
+	var has_companions_cap: bool = capabilities.has("realmz.scenario.companions-v1")
+	var has_safe_exploration_cap: bool = capabilities.has("realmz.scenario.safe-exploration-v1")
+	var schema_version: int = _integer(manifest["schemaVersion"])
 	var validate_references: bool = not trusted_install or application_content != null
 	if application_content != null and application_content.rules_version != manifest["engine"]["rulesVersion"]:
 		_reject("The scenario rules version does not match the loaded application definition catalog.")
@@ -51,21 +57,27 @@ func assemble(manifest: Dictionary, content: Dictionary, world: Dictionary, scen
 	if not content.has("campaign") or not content["campaign"] is Dictionary or content["campaign"].get("id") != manifest["campaignId"]:
 		_reject("Content campaign identity does not match the manifest.")
 		return null
-	var native_records := _decode_classic_records(content, int(manifest.schemaVersion))
+	var native_records := _decode_classic_records(content, schema_version)
 	if not error_message().is_empty(): return null
 	var content_decoder := PackageContentDecoder.new(_diagnostic)
 	var story_content := _decode_story_content(content_decoder, content, world, trusted_install)
 	if story_content == null:
 		return null
 	var media_validator := PackageMediaValidatorResolver.new(_diagnostic)
-	var rules_content := _decode_rules_content(content_decoder, media_validator, content, media_assets, trusted_install, application_content, application_media_assets, allow_deferred, native_records)
+	var rules_content := _decode_rules_content(content_decoder, media_validator, content, media_assets, trusted_install, application_content, application_media_assets, allow_deferred, native_records, has_rule_hooks_cap)
 	if rules_content == null:
 		return null
 	var campaign_id: String = manifest["campaignId"]
 	_apply_item_corrections(campaign_id, rules_content.items)
+	var status_effects_value: Variant = _decode_status_effects(content, campaign_id, schema_version, has_status_effects_cap, has_rule_hooks_cap)
+	if status_effects_value == null:
+		return null
+	var status_effects: Dictionary = status_effects_value
 	var scenario_decoder := PackageScenarioDecoder.new(_diagnostic)
 	var scenario_definition := scenario_decoder.decode_scenario(scenario, campaign_id, allow_deferred)
 	if scenario_definition == null:
+		return null
+	if not PackageHookValidator.new(_diagnostic).validate(scenario_definition, rules_content.spells, rules_content.items, rules_content.monsters, status_effects, schema_version, has_status_effects_cap, has_rule_hooks_cap, has_companions_cap, has_safe_exploration_cap):
 		return null
 	var reference_validator := PackageCrossReferenceValidator.new(_diagnostic)
 	reference_validator.clear_warnings()
@@ -78,8 +90,16 @@ func assemble(manifest: Dictionary, content: Dictionary, world: Dictionary, scen
 	var start_coordinate_value: Variant = _validate_start(manifest, world_content, reference_validator, allow_deferred, validate_references)
 	if start_coordinate_value == null:
 		return null
-	var start_coordinate: Vector2i = start_coordinate_value
-	var result := RealmzContent.new(manifest["campaignId"], manifest["packageHash"], manifest["contentId"], manifest["engine"]["rulesVersion"], manifest["start"]["mapId"], start_coordinate, world_content.definition, scenario_definition, story_content.messages, world_content.triggers, story_content.simple_encounters, rules_content.races, rules_content.castes, rules_content.items, rules_content.spells, rules_content.monsters, rules_content.battles, rules_content.treasures, rules_content.shops, story_content.complex_encounters, story_content.thief_encounters, story_content.timed_encounters, story_content.option_labels, story_content.campaign, rules_content.appearance_options, rules_content.monster_sets, reference_validator.warnings, allow_deferred, rules_content.media)
+	return _finalize_content(manifest, content, media_assets, application_content, story_content, rules_content, world_content, scenario_definition, status_effects, reference_validator.warnings, start_coordinate_value, allow_deferred, has_status_effects_cap, has_rule_hooks_cap, has_companions_cap, has_safe_exploration_cap, native_records)
+
+
+func _finalize_content(manifest: Dictionary, content: Dictionary, media_assets: Array[MediaAsset], application_content: RealmzContent, story_content: StoryContent, rules_content: RulesContent, world_content: WorldContent, scenario_definition: ScenarioDefinition, status_effects: Dictionary, warnings: Array[ScenarioCompatibilityWarning], start_coordinate: Vector2i, allow_deferred: bool, has_status_effects_cap: bool, has_rule_hooks_cap: bool, has_companions_cap: bool, has_safe_exploration_cap: bool, native_records: ClassicRecordCatalog) -> RealmzContent:
+	var result := RealmzContent.new(manifest["campaignId"], manifest["packageHash"], manifest["contentId"], manifest["engine"]["rulesVersion"], manifest["start"]["mapId"], start_coordinate, world_content.definition, scenario_definition, story_content.messages, world_content.triggers, story_content.simple_encounters, rules_content.races, rules_content.castes, rules_content.items, rules_content.spells, rules_content.monsters, rules_content.battles, rules_content.treasures, rules_content.shops, story_content.complex_encounters, story_content.thief_encounters, story_content.timed_encounters, story_content.option_labels, story_content.campaign, rules_content.appearance_options, rules_content.monster_sets, warnings, allow_deferred, rules_content.media)
+	result.status_effects = status_effects
+	result.has_status_effects_capability = has_status_effects_cap
+	result.has_rule_hooks_capability = has_rule_hooks_cap
+	result.has_companions_capability = has_companions_cap
+	result.has_safe_exploration_capability = has_safe_exploration_cap
 	result.transfer_catalog = PackageTransferCatalog.build(content, application_content, native_records)
 	result.application_package_hash = application_content.package_hash if application_content != null else ""
 	result.setup_rules_identity = _setup_rules_identity(content, media_assets, result.application_package_hash)
@@ -92,9 +112,20 @@ func assemble(manifest: Dictionary, content: Dictionary, world: Dictionary, scen
 	return result
 
 
+func _decode_status_effects(content: Dictionary, campaign_id: String, schema_version: int, has_status_effects_cap: bool, has_rule_hooks_cap: bool) -> Variant:
+	if not content.has("statusEffects"):
+		return {}
+	if schema_version < 8 or not has_status_effects_cap:
+		_reject("Content statusEffects requires schema v8 and the realmz.scenario.status-effects-v1 capability.")
+		return null
+	return PackageStatusEffectDecoder.new(_diagnostic).decode_status_effects(content["statusEffects"], campaign_id, has_rule_hooks_cap)
+
+
 func _decode_classic_records(content: Dictionary, schema_version: int, setup: bool = false) -> ClassicRecordCatalog:
 	if schema_version < 7:
 		if content.has("classicRecords"): _reject("Classic record facts require schema v7.")
+		return null
+	if schema_version >= 8 and not content.has("classicRecords"):
 		return null
 	var decoder := PackageClassicRecordDecoder.new(_diagnostic)
 	return decoder.decode_setup(content.get("classicRecords")) if setup else decoder.decode(content.get("classicRecords"))
@@ -139,8 +170,11 @@ func assemble_setup(manifest: Dictionary, content: Dictionary, media_assets: Arr
 	var campaign := decoder.decode_campaign_definition(content.get("campaign", {}))
 	var races: Variant = decoder.decode_races(content.get("races"), native_records != null)
 	var castes: Variant = decoder.decode_castes(content.get("castes"), native_records != null)
-	var items: Variant = decoder.decode_items(content.get("items"))
-	var spells: Variant = decoder.decode_spells(content.get("spells"))
+	var setup_caps: Array = manifest.get("capabilities", [])
+	var setup_schema_version := _integer(manifest["schemaVersion"])
+	var allow_rule_hooks: bool = setup_schema_version >= 8 and setup_caps.has("realmz.scenario.rule-hooks-v1")
+	var items: Variant = decoder.decode_items(content.get("items"), allow_rule_hooks)
+	var spells: Variant = decoder.decode_spells(content.get("spells"), allow_rule_hooks)
 	if campaign == null or campaign.id != manifest["campaignId"] or races == null or castes == null or items == null or spells == null:
 		_reject("The scenario character catalog is malformed.")
 		return null
@@ -150,11 +184,11 @@ func assemble_setup(manifest: Dictionary, content: Dictionary, media_assets: Arr
 	_apply_item_corrections(campaign_id, catalog_items)
 	if catalogs.is_empty(): return null
 	var references := PackageCrossReferenceValidator.new(_diagnostic)
-	if not references.validate_rule_references(catalogs.races, catalogs.castes, catalogs.items, catalogs.spells, [], [], [], [], {}, manifest.get("capabilities", []).has("realmz.scenario.deferred-references-v1"), native_records): return null
+	if not references.validate_rule_references(catalogs.races, catalogs.castes, catalogs.items, catalogs.spells, [], [], [], [], {}, setup_caps.has("realmz.scenario.deferred-references-v1"), native_records): return null
 	var resolver := PackageMediaValidatorResolver.new(_diagnostic)
 	var appearances := resolver.resolve_character_appearance_options(catalogs["media"], catalogs["races"])
 	if not resolver.error_message().is_empty(): return null
-	var sets_value: Variant = decoder.decode_monster_sets(content.get("monsterSets", []))
+	var sets_value: Variant = decoder.decode_monster_sets(content.get("monsterSets", []), false, setup_schema_version, allow_rule_hooks)
 	if sets_value == null: return null
 	var sets: Dictionary = sets_value
 	var start: Dictionary = manifest["start"]
@@ -187,13 +221,13 @@ static func _setup_rules_identity(content: Dictionary, media_assets: Array[Media
 	return CanonicalJson.encode(projection).sha256_text()
 
 
-func _decode_rules_content(decoder: PackageContentDecoder, media_validator: PackageMediaValidatorResolver, content: Dictionary, scenario_media: Array[MediaAsset], trusted_install: bool, application_content: RealmzContent, application_media: Array[MediaAsset], allow_deferred: bool, native_records: ClassicRecordCatalog) -> RulesContent:
+func _decode_rules_content(decoder: PackageContentDecoder, media_validator: PackageMediaValidatorResolver, content: Dictionary, scenario_media: Array[MediaAsset], trusted_install: bool, application_content: RealmzContent, application_media: Array[MediaAsset], allow_deferred: bool, native_records: ClassicRecordCatalog, allow_rule_hooks: bool = false) -> RulesContent:
 	var races_value: Variant = decoder.decode_races(content.get("races"), native_records != null)
 	var castes_value: Variant = decoder.decode_castes(content.get("castes"), native_records != null)
-	var items_value: Variant = decoder.decode_items(content.get("items"))
-	var spells_value: Variant = decoder.decode_spells(content.get("spells"))
-	var monsters_value: Variant = decoder.decode_monsters(content.get("monsters"), allow_deferred, int(content["schemaVersion"]))
-	var monster_sets_value: Variant = decoder.decode_monster_sets(content.get("monsterSets"), allow_deferred, int(content["schemaVersion"]))
+	var items_value: Variant = decoder.decode_items(content.get("items"), allow_rule_hooks)
+	var spells_value: Variant = decoder.decode_spells(content.get("spells"), allow_rule_hooks)
+	var monsters_value: Variant = decoder.decode_monsters(content.get("monsters"), allow_deferred, int(content["schemaVersion"]), allow_rule_hooks)
+	var monster_sets_value: Variant = decoder.decode_monster_sets(content.get("monsterSets"), allow_deferred, int(content["schemaVersion"]), allow_rule_hooks)
 	var battles_value: Variant = decoder.decode_battles(content.get("battles"))
 	var treasures_value: Variant = decoder.decode_treasures(content.get("treasures"))
 	var shops_value: Variant = decoder.decode_shops(content.get("shops"))

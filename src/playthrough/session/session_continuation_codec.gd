@@ -41,6 +41,7 @@ static func _decode_payload(kind: StringName, data: Dictionary) -> SessionContin
 		&"combat-retreat-confirmation", &"combat-friendly-collision", &"combat-round-macro", &"combat-death-macro", &"combat-ally-selection", &"combat-fumble-recovery":
 			return _decode_combat(kind, data)
 		&"combat-reward": return _decode_reward(data)
+		&"safe-hook-resume": return _decode_safe_hook(data)
 	return null
 
 
@@ -85,6 +86,67 @@ static func _decode_item_xap(data: Dictionary) -> SessionContinuation:
 	body.program_id = data["programId"]
 	body.source_battle_id = data["sourceBattleId"]
 	return InventoryContinuations.item_xap(body)
+
+
+static func _decode_safe_hook(data: Dictionary) -> SessionContinuation:
+	var fields: Array[String] = ["hookKind", "actionId", "actorId", "spellId", "instanceId", "itemId", "power", "inCombat", "targetIds", "hasTargetCoordinate", "targetX", "targetY", "rotation", "targetCoordinates", "spellPointsSpent", "sourceBattleId"]
+	if not _has_exact_fields(data, fields) or data.get("hookKind") not in ["spell-cast", "item-use"] or not _nonempty_strings(data, ["actionId", "actorId"]):
+		return null
+	if not data.get("spellId") is String or not data.get("instanceId") is String or not data.get("itemId") is String or not data.get("sourceBattleId") is String or not data.get("inCombat") is bool or not data.get("hasTargetCoordinate") is bool or not data.get("targetIds") is Array or not data.get("targetCoordinates") is Array:
+		return null
+	var power := _integer(data["power"])
+	var rotation := _integer(data["rotation"])
+	var spent := _integer(data["spellPointsSpent"])
+	var target_x: Variant = _signed_integer_or_null(data["targetX"])
+	var target_y: Variant = _signed_integer_or_null(data["targetY"])
+	var raw_targets: Array = data["targetIds"]
+	var raw_coords: Array = data["targetCoordinates"]
+	var targets := _strings(raw_targets)
+	var coords := _decode_coords(raw_coords)
+	if power < 0 or power > 7 or rotation < 0 or spent < 0 or target_x == null or target_y == null or targets.size() != raw_targets.size() or coords.size() != raw_coords.size():
+		return null
+	var body := SafeHookContinuationBody.new()
+	var hook_kind_text: String = data["hookKind"]
+	body.hook_kind = StringName(hook_kind_text)
+	body.action_id = data["actionId"]
+	body.actor_id = data["actorId"]
+	body.spell_id = data["spellId"]
+	body.instance_id = data["instanceId"]
+	body.item_id = data["itemId"]
+	body.power = power
+	body.in_combat = data["inCombat"]
+	body.target_ids = targets
+	body.has_target_coordinate = data["hasTargetCoordinate"]
+	var target_x_int: int = target_x
+	var target_y_int: int = target_y
+	body.target_coordinate = Vector2i(target_x_int, target_y_int) if body.has_target_coordinate else CombatFlow.INVALID_COORDINATE
+	body.rotation = rotation
+	body.target_coordinates = coords
+	body.spell_points_spent = spent
+	body.source_battle_id = data["sourceBattleId"]
+	if body.hook_kind == &"spell-cast" and (body.spell_id.is_empty() or body.power < 1):
+		return null
+	if body.hook_kind == &"item-use" and (body.item_id.is_empty() or body.instance_id.is_empty()):
+		return null
+	return ScenarioContinuations.safe_hook(body)
+
+
+static func _decode_coords(values: Array) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for entry: Variant in values:
+		if not entry is Array:
+			return []
+		var pair: Array = entry
+		if pair.size() != 2:
+			return []
+		var x_val: Variant = _signed_integer_or_null(pair[0])
+		var y_val: Variant = _signed_integer_or_null(pair[1])
+		if x_val == null or y_val == null:
+			return []
+		var x_int: int = x_val
+		var y_int: int = y_val
+		result.append(Vector2i(x_int, y_int))
+	return result
 
 
 static func _decode_boat(data: Dictionary) -> SessionContinuation:

@@ -15,6 +15,7 @@ const ACKNOWLEDGE: StringName = &"acknowledge"
 const AGE_UPDATE: StringName = &"age_update"
 const YES_NO: StringName = &"yes_no"
 const INDEXED_CHOICE: StringName = &"scenario_choice"
+const NUMBER_INPUT: StringName = &"scenario_number"
 const ENCOUNTER_CHOICE: StringName = &"encounter_choice"
 const CHARACTER_SELECTION: StringName = &"character_selection"
 const ALLY_SELECTION: StringName = &"ally_selection"
@@ -59,6 +60,7 @@ func is_supported_kind() -> bool:
 		AGE_UPDATE: return body is AgeUpdateRequestBody
 		YES_NO: return body is YesNoRequestBody
 		INDEXED_CHOICE, ENCOUNTER_CHOICE: return body is ChoiceRequestBody
+		NUMBER_INPUT: return body is NumberRequestBody
 		CHARACTER_SELECTION: return body is CharacterSelectionRequestBody
 		ALLY_SELECTION: return body is SelectionRequestBody
 		WORD_AND_ACTION: return body is ComplexEncounterRequestBody
@@ -75,7 +77,7 @@ func is_supported_kind() -> bool:
 
 
 static func kind_is_supported(request_kind: StringName) -> bool:
-	return request_kind in [ACKNOWLEDGE, AGE_UPDATE, YES_NO, INDEXED_CHOICE, ENCOUNTER_CHOICE, CHARACTER_SELECTION, ALLY_SELECTION, TREASURE_DISTRIBUTION, LEVEL_UP, WORD_AND_ACTION, THIEF_ENCOUNTER, PICK_LOCK, SHOP, TEMPLE, BANK, POOLED_WEALTH_DEPARTURE, COMBAT, SESSION_LIFECYCLE]
+	return request_kind in [ACKNOWLEDGE, AGE_UPDATE, YES_NO, INDEXED_CHOICE, NUMBER_INPUT, ENCOUNTER_CHOICE, CHARACTER_SELECTION, ALLY_SELECTION, TREASURE_DISTRIBUTION, LEVEL_UP, WORD_AND_ACTION, THIEF_ENCOUNTER, PICK_LOCK, SHOP, TEMPLE, BANK, POOLED_WEALTH_DEPARTURE, COMBAT, SESSION_LIFECYCLE]
 
 
 static func acknowledge(id: String, prompt: String, message_id: int = 0) -> InteractionRequest:
@@ -141,7 +143,7 @@ static func from_data(data: Variant) -> InteractionRequest:
 static func _from_payload(id: String, request_kind: StringName, payload: Dictionary) -> InteractionRequest:
 	var parsed: InteractionRequestBody = null
 	match request_kind:
-		ACKNOWLEDGE, AGE_UPDATE, YES_NO:
+		ACKNOWLEDGE, AGE_UPDATE, YES_NO, NUMBER_INPUT:
 			parsed = DialogRequestDecoder.parse(request_kind, payload)
 		INDEXED_CHOICE, ENCOUNTER_CHOICE, CHARACTER_SELECTION, ALLY_SELECTION, WORD_AND_ACTION:
 			parsed = SelectionRequestDecoder.parse(request_kind, payload)

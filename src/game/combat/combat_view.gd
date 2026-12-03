@@ -106,7 +106,7 @@ func _populate_combatants(combat: CombatState, characters: Array[CharacterState]
 	for character: CharacterState in characters:
 		if character.id == active_actor_id:
 			attack_units_remaining = character.attacks_remaining
-			movement_remaining = character.maximum_movement if combat.turns.active_turn == null else character.movement
+			movement_remaining = ActorEffectiveState.character_stat(character, &"maximum_movement", content.status_effects if content != null else {}) if combat.turns.active_turn == null else character.movement
 		if character.current_health > 0 and character.id != active_actor_id and (character.classic_traitor != allegiance if active != null else character.traitor) and adjacent_ids.has(character.id):
 			character_targets.append(CharacterView.new(character, content))
 
@@ -210,7 +210,7 @@ func _populate_movement_actions(combat: CombatState, characters: Array[Character
 	if terrain_set == null:
 		return
 	var contact_attack_available := false
-	var movement_allowance := active_character.maximum_movement if combat.turns.active_turn == null else active_character.movement
+	var movement_allowance := ActorEffectiveState.character_stat(active_character, &"maximum_movement", content.status_effects) if combat.turns.active_turn == null else active_character.movement
 	for direction: Vector2i in BattlefieldRules.DIRECTIONS:
 		var destination := combat.battlefield.actors.actor_position(active_character.id) + direction
 		var edge_retreat: CombatRetreatProbe = probes.probe_edge_retreat(combat, active_character.id, destination) if probes != null else null

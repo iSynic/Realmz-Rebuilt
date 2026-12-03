@@ -5,7 +5,7 @@ extends PackageDecoderBase
 
 const ApplicationSpellText := preload("res://src/storage/packages/classic_application_spell_text.gd")
 
-func decode_items(value: Variant) -> Variant:
+func decode_items(value: Variant, allow_rule_hooks: bool = false) -> Variant:
 	if not value is Array:
 		_reject("Content items must be an array.")
 		return null
@@ -14,19 +14,25 @@ func decode_items(value: Variant) -> Variant:
 	var result: Array[ItemDefinition] = []
 	var ids: Dictionary = {}
 	for value_record: Variant in value:
-		var item := _decode_item_record(value_record, fields, integer_fields, ids)
+		var item := _decode_item_record(value_record, fields, integer_fields, ids, allow_rule_hooks)
 		if item == null:
 			return null
 		result.append(item)
 	return result
 
-func _decode_item_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary) -> ItemDefinition:
+func _decode_item_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary, allow_rule_hooks: bool) -> ItemDefinition:
 	if not value_record is Dictionary:
 		_reject("Item definition is not an object.")
 		return null
 	var record: Dictionary = value_record
+	var expected_fields := fields.duplicate()
+	if record.has("scriptHooks"):
+		if not allow_rule_hooks:
+			_reject("Item scriptHooks require schema v8 and realmz.scenario.rule-hooks-v1.")
+			return null
+		expected_fields.append("scriptHooks")
 	var integers_value: Variant = _validated_integer_fields(record, integer_fields, "Item definition")
-	if not _exact_fields(record, fields) or integers_value == null or not _definition_identity(record, ids, "Item") or not record["unidentifiedName"] is String or record["unidentifiedName"].is_empty() or not record["description"] is String or not record["cursedItemId"] is String or not record["specificRaceId"] is String or not record["specificCasteId"] is String or not record["magical"] is bool or not record["dropOnEmpty"] is bool:
+	if not _exact_fields(record, expected_fields) or integers_value == null or not _definition_identity(record, ids, "Item") or not record["unidentifiedName"] is String or record["unidentifiedName"].is_empty() or not record["description"] is String or not record["cursedItemId"] is String or not record["specificRaceId"] is String or not record["specificCasteId"] is String or not record["magical"] is bool or not record["dropOnEmpty"] is bool:
 		_reject("Item definition is malformed or duplicated.")
 		return null
 	if integers_value["classicId"] <= 0 or record["id"] != "classic.item.%d" % integers_value["classicId"]:
@@ -37,6 +43,16 @@ func _decode_item_record(value_record: Variant, fields: Array[String], integer_f
 		return null
 	var integers: Dictionary = integers_value
 	var special: Array[int] = special_value
+	var item := _build_item_definition(record, integers, special)
+	if record.has("scriptHooks"):
+		var hooks_value: Variant = PackageStatusEffectDecoder.new(_diagnostic).decode_script_hooks(record["scriptHooks"], PackageStatusEffectDecoder.ITEM_HOOK_KEYS, "Item")
+		if hooks_value == null:
+			return null
+		item.script_hooks = hooks_value
+	return item
+
+
+func _build_item_definition(record: Dictionary, integers: Dictionary, special: Array[int]) -> ItemDefinition:
 	var item := ItemDefinition.new(record["id"], integers["classicId"], record["name"], record["unidentifiedName"], record["description"])
 	item.icon_id = integers["iconId"]
 	item.item_type = integers["itemType"]
@@ -251,7 +267,7 @@ func _build_caste_definition(record: Dictionary, integers: Dictionary, attribute
 	definition.item_category_mask_high = masks[1]
 	return definition
 
-func decode_spells(value: Variant) -> Variant:
+func decode_spells(value: Variant, allow_rule_hooks: bool = false) -> Variant:
 	if not value is Array:
 		_reject("Content spells must be an array.")
 		return null
@@ -269,19 +285,25 @@ func decode_spells(value: Variant) -> Variant:
 	var result: Array[SpellDefinition] = []
 	var ids: Dictionary = {}
 	for value_record: Variant in value:
-		var spell := _decode_spell_record(value_record, fields, integer_fields, ids)
+		var spell := _decode_spell_record(value_record, fields, integer_fields, ids, allow_rule_hooks)
 		if spell == null:
 			return null
 		result.append(spell)
 	return result
 
-func _decode_spell_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary) -> SpellDefinition:
+func _decode_spell_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary, allow_rule_hooks: bool) -> SpellDefinition:
 	if not value_record is Dictionary:
 		_reject("Spell definition is not an object.")
 		return null
 	var record: Dictionary = value_record
+	var expected_fields := fields.duplicate()
+	if record.has("scriptHooks"):
+		if not allow_rule_hooks:
+			_reject("Spell scriptHooks require schema v8 and realmz.scenario.rule-hooks-v1.")
+			return null
+		expected_fields.append("scriptHooks")
 	var integers_value: Variant = _validated_integer_fields(record, integer_fields, "Spell definition")
-	if not _exact_fields(record, fields) or integers_value == null or not _definition_identity(record, ids, "Spell") or not record["description"] is String or not record["canRotate"] is bool or not record["inCombat"] is bool or not record["inCamp"] is bool:
+	if not _exact_fields(record, expected_fields) or integers_value == null or not _definition_identity(record, ids, "Spell") or not record["description"] is String or not record["canRotate"] is bool or not record["inCombat"] is bool or not record["inCamp"] is bool:
 		_reject("Spell definition is malformed or duplicated.")
 		return null
 	var integers: Dictionary = integers_value
@@ -297,6 +319,16 @@ func _decode_spell_record(value_record: Variant, fields: Array[String], integer_
 		if description.is_empty():
 			_reject("The bundled Classic spell-description catalog is unavailable: %s" % ApplicationSpellText.error_message())
 			return null
+	var spell := _build_spell_definition(record, integers, description)
+	if record.has("scriptHooks"):
+		var hooks_value: Variant = PackageStatusEffectDecoder.new(_diagnostic).decode_script_hooks(record["scriptHooks"], PackageStatusEffectDecoder.SPELL_HOOK_KEYS, "Spell")
+		if hooks_value == null:
+			return null
+		spell.script_hooks = hooks_value
+	return spell
+
+
+func _build_spell_definition(record: Dictionary, integers: Dictionary, description: String) -> SpellDefinition:
 	var spell := SpellDefinition.new(record["id"], integers["classicId"], record["name"], description)
 	spell.range_min = integers["rangeMin"]
 	spell.range_max = integers["rangeMax"]

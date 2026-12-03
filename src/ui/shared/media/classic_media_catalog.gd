@@ -91,6 +91,11 @@ func asset_by_id(asset_id: String) -> MediaAsset:
 		if not magnitude.is_valid_int() or int(magnitude) < 0 or str(int(magnitude)) != magnitude:
 			return null
 		return asset_by_resource("cicn", (-1 if prefix == "realmz-special-land-neg-" else 1) * int(magnitude))
+	var exact_resource := _exact_resource_reference(asset_id)
+	if not exact_resource.is_empty():
+		var exact_type: String = exact_resource[0]
+		var exact_id: int = exact_resource[1]
+		return asset_by_resource(exact_type, exact_id)
 	var package_asset := package_media.asset_by_id(asset_id) if package_media != null else null
 	if package_asset != null:
 		return package_asset
@@ -296,6 +301,24 @@ static func _decode_stream(asset: MediaAsset, bytes: PackedByteArray) -> AudioSt
 	if mime in ["audio/ogg", "audio/vorbis"] or extension == "ogg":
 		return AudioStreamOggVorbis.load_from_buffer(bytes)
 	return null
+
+
+static func _exact_resource_reference(asset_id: String) -> Array:
+	var sep := asset_id.find(":")
+	if sep <= 0 or sep >= asset_id.length() - 1:
+		return []
+	var kind := asset_id.left(sep)
+	var resource_type := ""
+	if kind == "cicn":
+		resource_type = "cicn"
+	elif kind == "pict" or kind == "PICT":
+		resource_type = "PICT"
+	else:
+		return []
+	var id_text := asset_id.substr(sep + 1)
+	if not id_text.is_valid_int() or str(int(id_text)) != id_text:
+		return []
+	return [resource_type, int(id_text)]
 
 
 static func _resource_key(resource_type: String, resource_id: int) -> String:

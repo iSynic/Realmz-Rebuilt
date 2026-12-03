@@ -73,6 +73,11 @@ func next_instance_id(prefix: String) -> String:
 	return "%s.%d" % [prefix, _instance_counter]
 
 
+func next_effect_sequence() -> int:
+	_instance_counter += 1
+	return _instance_counter
+
+
 func instance_id_checkpoint() -> int:
 	return _instance_counter
 

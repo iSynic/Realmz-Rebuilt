@@ -183,30 +183,30 @@ static func _target_health(state: GameState, target_id: String) -> int:
 	return CombatAiTargetFacts.health(state, target_id)
 
 
-static func _target_maximum_health(state: GameState, target_id: String) -> int:
-	return CombatAiTargetFacts.maximum_health(state, target_id)
+static func _target_maximum_health(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
+	return CombatAiTargetFacts.maximum_health(state, target_id, definitions)
 
 
-static func _target_missing_health(state: GameState, target_id: String) -> int:
-	return CombatAiTargetFacts.missing_health(state, target_id)
+static func _target_missing_health(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
+	return CombatAiTargetFacts.missing_health(state, target_id, definitions)
 
 
-static func _target_missing_spell_points(state: GameState, target_id: String) -> int:
-	return CombatAiTargetFacts.missing_spell_points(state, target_id)
+static func _target_missing_spell_points(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
+	return CombatAiTargetFacts.missing_spell_points(state, target_id, definitions)
 
 
 static func _target_spell_points(state: GameState, target_id: String) -> int:
 	return CombatAiTargetFacts.spell_points(state, target_id)
 
 
-static func _target_condition_value(state: GameState, target_id: String, condition_index: int) -> int:
-	return CombatAiTargetFacts.condition_value(state, target_id, condition_index)
+static func _target_condition_value(state: GameState, target_id: String, condition_index: int, definitions: Dictionary = {}) -> int:
+	return CombatAiTargetFacts.condition_value(state, target_id, condition_index, definitions)
 
 
 func _destroy_magic_candidates(state: GameState, content: RealmzContent, caster_id: String, caster_traitor: int, spell: SpellDefinition, power: int) -> Array[String]:
 	var candidates: Array[String] = []
 	for target_id: String in _all_actor_ids(state):
-		if (target_id != caster_id and _target_reflects(state, target_id)) or _destroy_magic_target_score(state, caster_traitor, target_id) <= 0 or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, caster_id, target_id, spell, power):
+		if (target_id != caster_id and _target_reflects(state, target_id, content.status_effects)) or _destroy_magic_target_score(state, caster_traitor, target_id) <= 0 or not _context.magic_flow().selection().spell_actor_target_is_valid(state, content, caster_id, target_id, spell, power):
 			continue
 		candidates.append(target_id)
 	candidates.sort_custom(func(left: String, right: String) -> bool: return _destroy_magic_target_score(state, caster_traitor, left) > _destroy_magic_target_score(state, caster_traitor, right) or (_destroy_magic_target_score(state, caster_traitor, left) == _destroy_magic_target_score(state, caster_traitor, right) and left < right))
@@ -225,8 +225,8 @@ static func _target_hard_immune(state: GameState, content: RealmzContent, target
 	return CombatAiTargetFacts.hard_immune(state, content, target_id, spell)
 
 
-static func _target_reflects(state: GameState, target_id: String) -> bool:
-	return CombatAiTargetFacts.reflects(state, target_id)
+static func _target_reflects(state: GameState, target_id: String, definitions: Dictionary = {}) -> bool:
+	return CombatAiTargetFacts.reflects(state, target_id, definitions)
 
 
 static func _lethal_bonus(state: GameState, target_id: String, expected: int) -> int:

@@ -18,13 +18,14 @@ func probe_character_spell_choice(state: GameState, content: RealmzContent, cast
 	var combat := state.combat
 	var caster := state.party.character_by_id(caster_id)
 	var spell := content.magic.spell_by_id(spell_id)
-	if spell == null and caster != null and caster.known_spells().has(spell_id):
+	var known := ActorEffectiveState.character_known_spells(caster, content.magic, content.status_effects) if caster != null else []
+	if spell == null and caster != null and known.has(spell_id):
 		return CombatSpellCastProbe.fault(&"unknown_spell", "Known spell '%s' has no immutable definition." % spell_id)
-	if caster == null or caster.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, caster) or spell == null or power_level < 1 or power_level > 7:
+	if caster == null or caster.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, caster, content.status_effects) or spell == null or power_level < 1 or power_level > 7:
 		return CombatSpellCastProbe.blocked(&"invalid_spell_target", "The spell, caster, or power is unavailable.")
-	if not caster.known_spells().has(spell.id):
+	if not known.has(spell.id):
 		return CombatSpellCastProbe.blocked(&"spell_not_known", "The caster does not know '%s'." % spell.id)
-	var caster_probe := _probe_caster_casting(state, combat, caster)
+	var caster_probe := _probe_caster_casting(state, content, combat, caster)
 	return caster_probe if not caster_probe.allowed else _probe_spell_rules(state, content, combat, caster, spell, power_level)
 
 
@@ -41,16 +42,19 @@ func _probe_character_turn(state: GameState, content: RealmzContent, caster_id: 
 	return CombatSpellCastProbe.permitted()
 
 
-func _probe_caster_casting(state: GameState, combat: CombatState, caster: CharacterState) -> CombatSpellCastProbe:
+func _probe_caster_casting(state: GameState, content: RealmzContent, combat: CombatState, caster: CharacterState) -> CombatSpellCastProbe:
 	if state.character_spellcasting_blocked:
 		return CombatSpellCastProbe.blocked(&"character_spellcasting_blocked", "Classic scenario state currently blocks character spellcasting.")
+	if ActorEffectiveState.has_character_trait(caster, &"berserk", content.status_effects):
+		return CombatSpellCastProbe.blocked(&"spellcasting_condition_blocked", "Berserk prevents spellcasting.")
 	for condition: int in [ConditionRules.CONFUSED, ConditionRules.SILENCED, ConditionRules.HELPLESS, ConditionRules.STUPID, ConditionRules.ANIMATED]:
-		if caster.conditions.is_active(condition):
+		if ActorEffectiveState.has_character_condition(caster, condition, content.status_effects):
 			return CombatSpellCastProbe.blocked(&"spellcasting_condition_blocked", "The caster's current Classic condition prevents spellcasting.")
 	if combat.actor_statuses.was_attacked(caster.id):
 		return CombatSpellCastProbe.blocked(&"caster_attacked_this_round", "Castle prevents a character who has been attacked this combat round from casting.")
 	var committed_casts := combat.turns.active_turn.spell_cast_count if combat.turns.active_turn != null else 0
-	if caster.maximum_spell_attacks <= 0 or committed_casts >= caster.maximum_spell_attacks:
+	var max_spell_attacks := ActorEffectiveState.character_stat(caster, &"maximum_spell_attacks", content.status_effects)
+	if max_spell_attacks <= 0 or committed_casts >= max_spell_attacks:
 		return CombatSpellCastProbe.blocked(&"spell_attack_limit_reached", "The caster has reached the Classic per-activation spell limit.")
 	return CombatSpellCastProbe.permitted()
 
@@ -61,7 +65,8 @@ func _probe_spell_rules(state: GameState, content: RealmzContent, combat: Combat
 	var repeated_target := spell.target_type == 0
 	var area_target := spell.target_type in [3, 4]
 	var summon_spell: bool = CombatFlowSummoning.is_summon_spell(spell)
-	if ClassicSpellDispositionRules.combat_character_disposition(spell) != ClassicSpellDispositionRules.DISPOSITION_EXECUTABLE:
+	var has_custom_cast := spell.script_hooks.has("onCast")
+	if not has_custom_cast and ClassicSpellDispositionRules.combat_character_disposition(spell) != ClassicSpellDispositionRules.DISPOSITION_EXECUTABLE:
 		return CombatSpellCastProbe.blocked(&"unsupported_combat_spell", ClassicSpellDispositionRules.unsupported_reason(spell, &"combat-character"))
 	if ClassicSpellConditionRules.is_combat_persistent_field_spell(spell) and not combat.spell_runtime.can_queue_persistent_field():
 		return CombatSpellCastProbe.blocked(&"persistent_field_queue_limit", "Castle's persistent battlefield-field queue is full.")
@@ -130,6 +135,25 @@ func probe_character_spell_cast(state: GameState, content: RealmzContent, caster
 			return CombatSpellCastProbe.blocked(&"invalid_spell_target", "The spell target is unavailable.")
 		if not spell_actor_target_is_valid(state, content, caster.id, effective_target_id, spell, power_level):
 			return CombatSpellCastProbe.blocked(&"spell_target_unavailable", "The target is outside the Classic spell range or line of sight.")
+	return _validate_spell_hook(state, content, caster, spell, target_id, target_ids, power_level)
+
+
+func _validate_spell_hook(state: GameState, content: RealmzContent, caster: CharacterState, spell: SpellDefinition, target_id: String, target_ids: Array[String], power_level: int) -> CombatSpellCastProbe:
+	if _context.hooks == null or not _context.hooks.is_active() or not spell.script_hooks.has("onValidate"):
+		return CombatSpellCastProbe.permitted()
+	var handles: Array[String] = []
+	for id: String in target_ids:
+		handles.append(("char:" + id) if state.party.character_by_id(id) != null else ("mon:" + id))
+	if handles.is_empty():
+		var eff_id := caster.id if spell.target_type in [5, 7] else target_id
+		if not eff_id.is_empty():
+			handles.append(("char:" + eff_id) if state.party.character_by_id(eff_id) != null else ("mon:" + eff_id))
+	var hook_events: Array[DomainEvent] = []
+	var validation := _context.hooks.on_spell_validate(state, content, "char:" + caster.id, spell, handles, power_level, true, null, hook_events)
+	if validation.get("allow", true) != true:
+		var reason_val: Variant = validation.get("reason", "")
+		var reason: String = reason_val if reason_val is String else ""
+		return CombatSpellCastProbe.blocked(&"spell_validation_blocked", reason if not reason.is_empty() else "Spell validation blocked this cast.")
 	return CombatSpellCastProbe.permitted()
 
 
@@ -139,9 +163,9 @@ func character_spell_admissions(state: GameState, content: RealmzContent, caster
 	if not turn_probe.allowed: return result
 	var caster := state.party.character_by_id(caster_id)
 	var combat := state.combat
-	if caster == null or caster.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, caster): return result
-	if not _probe_caster_casting(state, combat, caster).allowed: return result
-	for spell_id: String in caster.known_spells():
+	if caster == null or caster.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, caster, content.status_effects): return result
+	if not _probe_caster_casting(state, content, combat, caster).allowed: return result
+	for spell_id: String in ActorEffectiveState.character_known_spells(caster, content.magic, content.status_effects):
 		var spell := content.magic.spell_by_id(spell_id)
 		if spell == null: continue
 		for power_level: int in range(1, 8):
@@ -254,17 +278,17 @@ func legal_area_spell_target_coordinates(state: GameState, content: RealmzConten
 func character_actor_spell_candidates(state: GameState, content: RealmzContent, caster: CharacterState, spell: SpellDefinition, power_level: int) -> Array[CombatSpellTargetView]:
 	var result: Array[CombatSpellTargetView] = []
 	for character: CharacterState in state.party.characters():
-		if character.current_health > 0 and state.combat.battlefield.actors.has_actor(character.id) and spell_actor_target_is_valid(state, content, caster.id, character.id, spell, power_level): result.append(CombatSpellTargetView.new(character.id, &"character", character.name, character.current_health, character.maximum_health))
+		if character.current_health > 0 and state.combat.battlefield.actors.has_actor(character.id) and spell_actor_target_is_valid(state, content, caster.id, character.id, spell, power_level): result.append(CombatSpellTargetView.new(character.id, &"character", character.name, character.current_health, ActorEffectiveState.character_stat(character, &"maximum_health", content.status_effects)))
 	for monster: MonsterState in state.combat.roster.monsters():
-		if monster.current_health > 0 and state.combat.battlefield.actors.has_actor(monster.id) and spell_actor_target_is_valid(state, content, caster.id, monster.id, spell, power_level): result.append(CombatSpellTargetView.new(monster.id, &"monster", monster.name, monster.current_health, monster.maximum_health))
+		if monster.current_health > 0 and state.combat.battlefield.actors.has_actor(monster.id) and spell_actor_target_is_valid(state, content, caster.id, monster.id, spell, power_level): result.append(CombatSpellTargetView.new(monster.id, &"monster", monster.name, monster.current_health, ActorEffectiveState.monster_stat(monster, &"maximum_health", content.status_effects)))
 	return result
 
 
 static func spell_target_view(state: GameState, content: RealmzContent, target_id: String) -> CombatSpellTargetView:
 	var character := state.party.character_by_id(target_id)
-	if character != null: return CombatSpellTargetView.new(character.id, &"character", character.name, character.current_health, character.maximum_health)
+	if character != null: return CombatSpellTargetView.new(character.id, &"character", character.name, character.current_health, ActorEffectiveState.character_stat(character, &"maximum_health", content.status_effects))
 	var monster := state.combat.roster.monster_by_id(target_id) if state.combat != null else null
-	if monster != null and content.combat.monster_by_id(monster.definition_id) != null: return CombatSpellTargetView.new(monster.id, &"monster", monster.name, monster.current_health, monster.maximum_health)
+	if monster != null and content.combat.monster_by_id(monster.definition_id) != null: return CombatSpellTargetView.new(monster.id, &"monster", monster.name, monster.current_health, ActorEffectiveState.monster_stat(monster, &"maximum_health", content.status_effects))
 	return null
 
 
@@ -311,9 +335,11 @@ static func group_target_matches(target_type: int, target_traitor: int, caster_t
 func character_spell_unavailable_reason(state: GameState, content: RealmzContent, caster_id: String) -> String:
 	if state == null or state.combat == null: return ""
 	var caster := state.party.character_by_id(caster_id)
-	if caster == null or caster.maximum_spell_attacks <= 0 or caster.known_spells().is_empty(): return ""
+	var defs: Dictionary = content.status_effects if content != null else {}
+	var known := ActorEffectiveState.character_known_spells(caster, content.magic if content != null else null, defs) if caster != null else []
+	if caster == null or ActorEffectiveState.character_stat(caster, &"maximum_spell_attacks", defs) <= 0 or known.is_empty(): return ""
 	var first_reason := ""
-	for spell_id: String in caster.known_spells():
+	for spell_id: String in known:
 		for power_level: int in range(1, 8):
 			var probe := probe_character_spell_choice(state, content, caster_id, spell_id, power_level)
 			if probe.allowed: return ""

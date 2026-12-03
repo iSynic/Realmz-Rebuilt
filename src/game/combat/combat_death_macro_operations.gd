@@ -4,6 +4,8 @@ extends RefCounted
 
 
 static func request_immediate(combat: CombatState, monster: MonsterState, definition: MonsterDefinition, events: Array[DomainEvent]) -> bool:
+	if monster != null and monster.current_health <= 0:
+		StatusEffectRules.clear_on_death_effects(monster.active_effects, {})
 	var request := CombatDeathMacroRequest.capture(combat,monster,definition,false)
 	if request == null: return false
 	combat.pending_operations.death_macro = request
@@ -12,6 +14,8 @@ static func request_immediate(combat: CombatState, monster: MonsterState, defini
 
 
 static func queue_spell(combat: CombatState, monster: MonsterState, definition: MonsterDefinition) -> bool:
+	if monster != null and monster.current_health <= 0:
+		StatusEffectRules.clear_on_death_effects(monster.active_effects, {})
 	var request := CombatDeathMacroRequest.capture(combat,monster,definition,true)
 	return request != null and combat.death_macros.queue(request)
 

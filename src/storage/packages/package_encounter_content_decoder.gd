@@ -3,7 +3,7 @@
 class_name PackageEncounterContentDecoder
 extends PackageDecoderBase
 
-func decode_monsters(value: Variant, allow_deferred: bool = false, schema_version: int = 3) -> Variant:
+func decode_monsters(value: Variant, allow_deferred: bool = false, schema_version: int = 3, allow_rule_hooks: bool = false) -> Variant:
 	if not value is Array:
 		_reject("Content monsters must be an array.")
 		return null
@@ -12,20 +12,29 @@ func decode_monsters(value: Variant, allow_deferred: bool = false, schema_versio
 	var result: Array[MonsterDefinition] = []
 	var ids: Dictionary = {}
 	for value_record: Variant in value:
-		var monster := _decode_monster_record(value_record, fields, integer_fields, ids, allow_deferred, schema_version)
+		var monster := _decode_monster_record(value_record, fields, integer_fields, ids, allow_deferred, schema_version, allow_rule_hooks)
 		if monster == null:
 			return null
 		result.append(monster)
 	return result
 
-func _decode_monster_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary, allow_deferred: bool, schema_version: int) -> MonsterDefinition:
+func _decode_monster_record(value_record: Variant, fields: Array[String], integer_fields: Array[String], ids: Dictionary, allow_deferred: bool, schema_version: int, allow_rule_hooks: bool) -> MonsterDefinition:
 	if not value_record is Dictionary:
 		_reject("Monster definition is not an object.")
 		return null
 	var record: Dictionary = value_record
+	var expected_fields := fields.duplicate()
+	if record.has("scriptHooks"):
+		if not allow_rule_hooks:
+			_reject("Monster scriptHooks require schema v8 and realmz.scenario.rule-hooks-v1.")
+			return null
+		expected_fields.append("scriptHooks")
+	if schema_version >= 9 and not _valid_classic_traitor(record):
+		return null
+	if schema_version >= 9: expected_fields.append("classicTraitor")
 	var integers_value: Variant = _validated_integer_fields(record, integer_fields, "Monster definition")
 	var preserve_native := allow_deferred and schema_version >= 4
-	if not _exact_fields(record, fields) or integers_value == null or not _definition_identity(record, ids, "Monster") or not record["description"] is String or not record["notOnMenu"] is bool or not record["traitor"] is bool or not record["weaponId"] is String or not record["attacks"] is Array or _integer(record["classicNameId"]) < 0 or _integer(record["classicNameId"]) > 255 or _integer(record["requiredWeapon"]) < -128 or _integer(record["requiredWeapon"]) > 127 or _integer(record["magicToHit"]) < (-128 if preserve_native else 0) or _integer(record["magicToHit"]) > 127 or _integer(record["randomWeaponTable"]) < 0 or _integer(record["randomWeaponTable"]) > (32768 if preserve_native else 10):
+	if not _exact_fields(record, expected_fields) or integers_value == null or not _definition_identity(record, ids, "Monster") or not record["description"] is String or not record["notOnMenu"] is bool or not record["traitor"] is bool or not record["weaponId"] is String or not record["attacks"] is Array or _integer(record["classicNameId"]) < 0 or _integer(record["classicNameId"]) > 255 or _integer(record["requiredWeapon"]) < -128 or _integer(record["requiredWeapon"]) > 127 or _integer(record["magicToHit"]) < (-128 if preserve_native else 0) or _integer(record["magicToHit"]) > 127 or _integer(record["randomWeaponTable"]) < 0 or _integer(record["randomWeaponTable"]) > (32768 if preserve_native else 10):
 		_reject("Monster definition is malformed or duplicated.")
 		return null
 	var type_value: Variant = _integer_array(record["typeFlags"], 8, "Monster type flags")
@@ -51,11 +60,22 @@ func _decode_monster_record(value_record: Variant, fields: Array[String], intege
 	if (not allow_deferred and (integers["attackCount"] < 0 or integers["attackCount"] > 5 or integers["attackCount"] > attacks.size())) or integers["attackCount"] < -128 or integers["attackCount"] > 127:
 		_reject("Monster attack count exceeds its fixed Classic attack rows.")
 		return null
+	var monster := _build_monster_definition(record, integers, type_value, saves_value, immunity_value, money_value, spell_ids_value, item_ids_value, attacks, conditions_value)
+	if record.has("scriptHooks"):
+		var hooks_value: Variant = PackageStatusEffectDecoder.new(_diagnostic).decode_script_hooks(record["scriptHooks"], PackageStatusEffectDecoder.MONSTER_HOOK_KEYS, "Monster")
+		if hooks_value == null:
+			return null
+		monster.script_hooks = hooks_value
+	return monster
+
+
+func _build_monster_definition(record: Dictionary, integers: Dictionary, type_value: Array[int], saves_value: Array[int], immunity_value: Array[int], money_value: Array[int], spell_ids_value: Array[String], item_ids_value: Array[String], attacks: Array[MonsterAttackDefinition], conditions_value: Array[int]) -> MonsterDefinition:
 	var monster := MonsterDefinition.new(record["id"], integers["classicId"], record["name"], integers["hitDice"], integers["staminaBonus"], integers["agility"], integers["armor"], integers["magicResistance"], type_value, saves_value, immunity_value, money_value, spell_ids_value, item_ids_value, attacks, conditions_value, integers["classicNameId"], record["description"], record["notOnMenu"])
 	monster.movement_max = integers["movementMaximum"]
 	monster.required_weapon = integers["requiredWeapon"]
 	monster.magic_to_hit = integers["magicToHit"]
 	monster.traitor = record["traitor"]
+	if record.has("classicTraitor"): monster.classic_traitor = _integer(record["classicTraitor"])
 	monster.size = integers["size"]
 	monster.attack_count = integers["attackCount"]
 	monster.magic_attack_count = integers["magicAttackCount"]
@@ -73,7 +93,16 @@ func _decode_monster_record(value_record: Variant, fields: Array[String], intege
 	monster.death_macro = integers["deathMacro"]
 	return monster
 
-func decode_monster_sets(value: Variant, allow_deferred: bool = false, schema_version: int = 3) -> Variant:
+## Schema v9 publishes Classic's exact signed team byte beside the derived
+## party split; the two must agree so a boolean-only reader keeps the same sides.
+func _valid_classic_traitor(record: Dictionary) -> bool:
+	var value: Variant = record.get("classicTraitor")
+	if not _is_integer(value) or _integer(value) < -128 or _integer(value) > 127 or not record.get("traitor") is bool or record["traitor"] != (_integer(value) != 0):
+		_reject("Monster classicTraitor must be a signed byte that agrees with traitor.")
+		return false
+	return true
+
+func decode_monster_sets(value: Variant, allow_deferred: bool = false, schema_version: int = 3, allow_rule_hooks: bool = false) -> Variant:
 	if not value is Array:
 		_reject("Monster sets must be an array.")
 		return null
@@ -86,7 +115,7 @@ func decode_monster_sets(value: Variant, allow_deferred: bool = false, schema_ve
 		if set_id not in [-1, 1] or result.has(set_id) or not entry["name"] is String or entry["name"].is_empty():
 			_reject("Monster-set identity is invalid or duplicated.")
 			return null
-		var records: Variant = decode_monsters(entry["monsters"], allow_deferred, schema_version)
+		var records: Variant = decode_monsters(entry["monsters"], allow_deferred, schema_version, allow_rule_hooks)
 		if records == null:
 			return null
 		result[set_id] = records

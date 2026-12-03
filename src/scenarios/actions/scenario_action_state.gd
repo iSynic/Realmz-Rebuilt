@@ -31,6 +31,15 @@ func to_data(decimal_integers: bool = true) -> Dictionary:
 	return result
 
 
+## Replaces every value in place, so holders of this state keep their reference.
+func restore_from_data(data: Variant) -> bool:
+	var restored: ScenarioActionState = from_data(data)
+	if restored == null:
+		return false
+	_values = restored._values
+	return true
+
+
 static func from_data(data: Variant, decimal_integers: bool = true) -> ScenarioActionState:
 	if not data is Dictionary:
 		return null

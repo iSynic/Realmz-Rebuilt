@@ -18,3 +18,23 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 6
 theme_override_constants/v_separation = 6
+
+[node name="NumberPane" type="PanelContainer" parent="." groups=["ui_theme_textured"]]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 8
+theme_type_variation = &"ClassicInset"
+
+[node name="NumberRow" type="HBoxContainer" parent="NumberPane"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="NumberSpin" type="SpinBox" parent="NumberPane/NumberRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 38)
+layout_mode = 2
+step = 1.0
+rounded = true

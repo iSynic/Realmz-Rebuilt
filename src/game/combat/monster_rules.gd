@@ -49,6 +49,9 @@ func build_monster(definition: MonsterDefinition, instance_id: String, traitor_o
 		stamina += int(float(realmz_day) / float(denominator))
 	var traitor := definition.traitor if traitor_override < 0 else traitor_override != 0
 	var result := MonsterState.new(instance_id, definition.id, definition.name, stamina, stamina, definition.hit_dice, agility, armor, magic_resistance, spell_points, traitor)
+	# buildmonster.c keeps the record's exact team unless the caller supplies an override.
+	if traitor_override < 0:
+		result.classic_traitor = definition.classic_traitor
 	result.icon_id = definition.icon_id
 	for index: int in 8:
 		result.set_save_value(index, definition.save_value(index) + (7 * difficulty if index < 6 else 0))
@@ -86,10 +89,13 @@ func build_battle_monster(definition: MonsterDefinition, instance_id: String, in
 	var denominator := 180 - 30 * difficulty
 	if denominator > 0:
 		stamina += int(float(realmz_day) / float(denominator))
-	var traitor := definition.traitor
+	# combatsetup.c:388-392 flips a negative battle slot: any hostile team joins
+	# the party (0) and a party-side monster becomes hostile team 1.
+	var side := definition.classic_traitor
 	if invert_traitor:
-		traitor = not traitor
-	var result := MonsterState.new(instance_id, definition.id, definition.name, stamina, stamina, definition.hit_dice, agility, armor, magic_resistance, spell_points, traitor)
+		side = 1 if side == 0 else 0
+	var result := MonsterState.new(instance_id, definition.id, definition.name, stamina, stamina, definition.hit_dice, agility, armor, magic_resistance, spell_points, side != 0)
+	result.classic_traitor = side
 	result.icon_id = definition.icon_id
 	for index: int in 8:
 		result.set_save_value(index, definition.save_value(index) + (10 * difficulty if index < 6 else 0))

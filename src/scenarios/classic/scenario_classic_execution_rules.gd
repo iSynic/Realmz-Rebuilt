@@ -66,7 +66,7 @@ static func clear_encounter(shared: ScenarioClassicExecutionState) -> void:
 
 static func finish_record(shared: ScenarioClassicExecutionState, invocation: ScenarioClassicInvocationRecord, path: ExitPath = ExitPath.NATURAL) -> void:
 	invocation.completion.exit_path = ScenarioNativeCompletion.Exit.NATURAL if path == ExitPath.NATURAL else ScenarioNativeCompletion.Exit.KEEP_CODES
-	invocation.completion.remove_selected_ap = path == ExitPath.NATURAL and invocation.mode == ScenarioClassicInvocationRecord.Mode.PLACED and not invocation.placed_trigger_id.is_empty() and shared.encounter_kind.is_empty()
+	invocation.completion.remove_selected_ap = path == ExitPath.NATURAL and not invocation.keep_selected_ap and invocation.mode == ScenarioClassicInvocationRecord.Mode.PLACED and not invocation.placed_trigger_id.is_empty() and shared.encounter_kind.is_empty()
 	# newland(-1) returns before the ordinary encounter epilogue.
 	if invocation.mode == ScenarioClassicInvocationRecord.Mode.MACRO and path == ExitPath.NATURAL:
 		invocation.phase = ScenarioClassicInvocationRecord.Phase.COMPLETE

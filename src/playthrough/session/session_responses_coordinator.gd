@@ -263,11 +263,31 @@ func _respond_field_spell_target(response: InteractionResponse) -> SessionCoordi
 	var saved_interaction := _context.session_interaction
 	_context.session_continuation.clear()
 	_context.session_interaction = null
+	var spell := _context.content.magic.spell_by_id(targeting.spell_id) if targeting != null else null
+	if _context.content.has_rule_hooks_capability and targeting != null and spell != null and spell.script_hooks.has("onCast"):
+		var hook_result := _resume_hooked_field_spell(targeting, spell, target_ids)
+		if hook_result.state == SessionCoordinatorResult.State.FAILED and not hook_result.commit_failure:
+			_context.set_continuation(saved_continuation)
+			_context.session_interaction = saved_interaction
+		return hook_result
 	var completed := finish_magic_transition(FieldMagicWorkflow.resume_field_spell(_context.workflow_context(), targeting, target_ids))
 	if completed.state == SessionCoordinatorResult.State.FAILED and not completed.commit_failure:
 		_context.set_continuation(saved_continuation)
 		_context.session_interaction = saved_interaction
 	return completed
+
+
+func _resume_hooked_field_spell(targeting: TargetingContinuationBody, spell: SpellDefinition, target_ids: Array[String]) -> SessionCoordinatorResult:
+	if target_ids.size() != targeting.target_count or FieldMagicResolver.selected_targets(_context.state.party, target_ids, false) == null:
+		return SessionCoordinatorResult.rejected(&"invalid_field_spell_target", "The spell requires exactly %d target%s." % [targeting.target_count, "" if targeting.target_count == 1 else "s"])
+	var caster := _context.state.party.character_by_id(targeting.character_id)
+	if caster == null or caster.spell_points != targeting.starting_spell_points:
+		return SessionCoordinatorResult.failed(&"invalid_session_continuation", "The field spell awaiting a target no longer matches its committed state.")
+	var probe := FieldMagicWorkflow.field_spell_probe(_context.workflow_context(), caster, spell, targeting.power)
+	if not probe.allowed:
+		return SessionCoordinatorResult.rejected(&"field_spell_unavailable", probe.reason)
+	var resolved := FieldMagicWorkflow.field_spell_target_ids(_context.workflow_context(), caster, spell, targeting.power, target_ids, "")
+	return SessionSafeHookWorkflow.start_spell_cast(_context, caster, spell, targeting.power, false, resolved)
 
 
 func _respond_scroll_target(response: InteractionResponse) -> SessionCoordinatorResult:

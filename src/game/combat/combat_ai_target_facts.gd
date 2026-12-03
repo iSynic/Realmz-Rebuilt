@@ -39,24 +39,24 @@ static func health(state: GameState, target_id: String) -> int:
 	return monster.current_health if monster != null else 0x7fff_ffff
 
 
-static func maximum_health(state: GameState, target_id: String) -> int:
+static func maximum_health(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
 	var character := state.party.character_by_id(target_id)
 	if character != null:
-		return character.maximum_health
+		return ActorEffectiveState.character_stat(character, &"maximum_health", definitions)
 	var monster := state.combat.roster.monster_by_id(target_id)
-	return monster.maximum_health if monster != null else 1
+	return ActorEffectiveState.monster_stat(monster, &"maximum_health", definitions) if monster != null else 1
 
 
-static func missing_health(state: GameState, target_id: String) -> int:
-	return maxi(0, maximum_health(state, target_id) - health(state, target_id))
+static func missing_health(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
+	return maxi(0, maximum_health(state, target_id, definitions) - health(state, target_id))
 
 
-static func missing_spell_points(state: GameState, target_id: String) -> int:
+static func missing_spell_points(state: GameState, target_id: String, definitions: Dictionary = {}) -> int:
 	var character := state.party.character_by_id(target_id)
 	if character != null:
-		return maxi(0, character.maximum_spell_points - character.spell_points)
+		return maxi(0, ActorEffectiveState.character_stat(character, &"maximum_spell_points", definitions) - character.spell_points)
 	var monster := state.combat.roster.monster_by_id(target_id)
-	return maxi(0, monster.maximum_spell_points - monster.spell_points) if monster != null else 0
+	return maxi(0, ActorEffectiveState.monster_stat(monster, &"maximum_spell_points", definitions) - monster.spell_points) if monster != null else 0
 
 
 static func spell_points(state: GameState, target_id: String) -> int:
@@ -67,10 +67,10 @@ static func spell_points(state: GameState, target_id: String) -> int:
 	return maxi(0, monster.spell_points) if monster != null else 0
 
 
-static func condition_value(state: GameState, target_id: String, condition_index: int) -> int:
+static func condition_value(state: GameState, target_id: String, condition_index: int, definitions: Dictionary = {}) -> int:
 	var character := state.party.character_by_id(target_id)
 	var monster := state.combat.roster.monster_by_id(target_id) if character == null else null
-	return character.conditions.value(condition_index) if character != null else monster.conditions.value(condition_index) if monster != null else 0
+	return ActorEffectiveState.character_condition_value(character, condition_index, definitions) if character != null else ActorEffectiveState.monster_condition_value(monster, condition_index, definitions) if monster != null else 0
 
 
 static func destroy_magic_score(state: GameState, caster_traitor: int, target_id: String) -> int:
@@ -109,18 +109,18 @@ static func all_actor_ids(state: GameState) -> Array[String]:
 static func hard_immune(state: GameState, content: RealmzContent, target_id: String, spell: SpellDefinition) -> bool:
 	var character := state.party.character_by_id(target_id)
 	if character != null:
-		return character.magic_resistance > 100
+		return ActorEffectiveState.character_stat(character, &"magic_resistance", content.status_effects) > 100
 	var monster := state.combat.roster.monster_by_id(target_id)
 	var definition := content.combat.monster_by_id(monster.definition_id) if monster != null else null
-	return monster != null and (monster.magic_resistance > 100 or definition != null and definition.spell_immune(spell.spell_class))
+	return monster != null and (ActorEffectiveState.monster_stat(monster, &"magic_resistance", content.status_effects) > 100 or definition != null and definition.spell_immune(spell.spell_class))
 
 
-static func reflects(state: GameState, target_id: String) -> bool:
+static func reflects(state: GameState, target_id: String, definitions: Dictionary = {}) -> bool:
 	var character := state.party.character_by_id(target_id)
 	if character != null:
-		return character.conditions.is_active(ConditionRules.REFLECTING_SPELLS)
+		return ActorEffectiveState.has_character_condition(character, ConditionRules.REFLECTING_SPELLS, definitions)
 	var monster := state.combat.roster.monster_by_id(target_id)
-	return monster != null and monster.conditions.is_active(ConditionRules.REFLECTING_SPELLS)
+	return monster != null and ActorEffectiveState.has_monster_condition(monster, ConditionRules.REFLECTING_SPELLS, definitions)
 
 
 static func lethal_bonus(state: GameState, target_id: String, expected: int) -> int:

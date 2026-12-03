@@ -101,7 +101,7 @@ func _complete_party_members(context: SessionWorkflowContext) -> Array[Character
 	var equipment_by_id: Dictionary[String, CharacterCombatEquipment] = {}
 	for character: CharacterState in context.state.party.characters():
 		var data := CharacterStateCodec.encode(character)
-		var reusable := _member_data.has(character.id) and _member_data[character.id] == data
+		var reusable := character.active_effects.is_empty() and _member_data.has(character.id) and _member_data[character.id] == data
 		var member_view: CharacterView = _member_views[character.id] if reusable else CharacterView.new(character, context.content)
 		var equipment: CharacterCombatEquipment = _member_equipment[character.id] if reusable else context.rules.equipment.combat_equipment(character, item_definitions)
 		if not reusable:
@@ -435,6 +435,7 @@ func _ordinary_game_view(context: SessionWorkflowContext, revision: int, project
 
 static func _character_status_changed(character: CharacterState, previous: CharacterView) -> bool:
 	return previous == null \
+		or not character.active_effects.is_empty() \
 		or character.current_health != previous.current_health \
 		or character.maximum_health != previous.maximum_health \
 		or character.spell_points != previous.spell_points \
@@ -532,7 +533,7 @@ func _ordinary_inventory_refresh(context: SessionWorkflowContext, events: Array[
 		var previous := _character_view_by_id(_cached_view.party_members, character_id)
 		if current == null or previous == null or previous.spell_points >= 25 or current.spell_points < 25:
 			continue
-		for spell_id: String in current.known_spells():
+		for spell_id: String in ActorEffectiveState.character_known_spells(current, context.content.magic, context.content.status_effects):
 			var spell := context.content.magic.spell_by_id(spell_id)
 			if spell != null and absi(spell.special) == 48:
 				return true

@@ -1475,6 +1475,16 @@
         }
       },
       {
+        "id": "NUMBER_INPUT",
+        "workflowIds": [
+          "classic.scenario.choose-response"
+        ],
+        "evidence": {
+          "path": "src/game/shared/interactions/interaction_request.gd",
+          "symbol": "const NUMBER_INPUT"
+        }
+      },
+      {
         "id": "CHARACTER_SELECTION",
         "workflowIds": [
           "classic.scenario.select-subject",
@@ -4001,7 +4011,8 @@
         "interactionKinds": [
           "YES_NO",
           "INDEXED_CHOICE",
-          "ENCOUNTER_CHOICE"
+          "ENCOUNTER_CHOICE",
+          "NUMBER_INPUT"
         ],
         "opcodes": [
           3,

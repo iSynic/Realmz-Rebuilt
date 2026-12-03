@@ -65,6 +65,17 @@ class ChoiceBody:
 		return data
 
 
+class NumberBody:
+	extends Body
+	var value: int
+
+	func _init(input_value: int) -> void:
+		value = input_value
+
+	func to_data() -> Dictionary:
+		return {"value": value}
+
+
 class SelectionBody:
 	extends Body
 	var character_ids: Array[String]
@@ -432,6 +443,8 @@ func is_supported_kind() -> bool:
 			return body is YesNoBody
 		InteractionRequest.INDEXED_CHOICE, InteractionRequest.ENCOUNTER_CHOICE:
 			return body is ChoiceBody
+		InteractionRequest.NUMBER_INPUT:
+			return body is NumberBody
 		InteractionRequest.CHARACTER_SELECTION:
 			return body is SelectionBody
 		InteractionRequest.ALLY_SELECTION:
@@ -475,6 +488,10 @@ static func indexed_choice(request: InteractionRequest, index: int) -> Interacti
 	return InteractionResponse.new(request.request_id, request.kind, ChoiceBody.new(index))
 
 
+static func number_input(request: InteractionRequest, value: int) -> InteractionResponse:
+	return InteractionResponse.new(request.request_id, InteractionRequest.NUMBER_INPUT, NumberBody.new(value))
+
+
 static func from_data(id: String, response_kind: StringName, data: Variant) -> InteractionResponse:
 	return InteractionResponse.new(id, response_kind, _body_from_data(response_kind, data) if data is Dictionary else null)
 
@@ -501,50 +518,32 @@ static func _body_from_data(response_kind: StringName, data: Dictionary) -> Body
 
 
 static func _is_common_body_kind(response_kind: StringName) -> bool:
-	return (
-		response_kind == InteractionRequest.ACKNOWLEDGE
-		or response_kind == InteractionRequest.AGE_UPDATE
-		or response_kind == InteractionRequest.YES_NO
-		or response_kind == InteractionRequest.INDEXED_CHOICE
-		or response_kind == InteractionRequest.ENCOUNTER_CHOICE
-	)
+	return response_kind in [InteractionRequest.ACKNOWLEDGE, InteractionRequest.AGE_UPDATE, InteractionRequest.YES_NO, InteractionRequest.INDEXED_CHOICE, InteractionRequest.ENCOUNTER_CHOICE, InteractionRequest.NUMBER_INPUT]
 
 
 static func _is_service_body_kind(response_kind: StringName) -> bool:
-	return (
-		response_kind == InteractionRequest.SHOP
-		or response_kind == InteractionRequest.TEMPLE
-		or response_kind == InteractionRequest.BANK
-		or response_kind == InteractionRequest.POOLED_WEALTH_DEPARTURE
-		or response_kind == InteractionRequest.TREASURE_DISTRIBUTION
-		or response_kind == InteractionRequest.SESSION_LIFECYCLE
-	)
+	return response_kind in [InteractionRequest.SHOP, InteractionRequest.TEMPLE, InteractionRequest.BANK, InteractionRequest.POOLED_WEALTH_DEPARTURE, InteractionRequest.TREASURE_DISTRIBUTION, InteractionRequest.SESSION_LIFECYCLE]
 
 
 static func _common_body_from_data(response_kind: StringName, data: Dictionary) -> Body:
 	match response_kind:
 		InteractionRequest.ACKNOWLEDGE:
-			if not _fields_are_exact(data, ["takeNote"]):
-				return null
-			if data.is_empty():
-				return AcknowledgeBody.new()
+			if not _fields_are_exact(data, ["takeNote"]): return null
+			if data.is_empty(): return AcknowledgeBody.new()
 			return AcknowledgeBody.new(data["takeNote"]) if data.size() == 1 and data.get("takeNote") is bool else null
 		InteractionRequest.AGE_UPDATE:
 			return EmptyBody.new() if data.is_empty() else null
 		InteractionRequest.YES_NO:
-			if not _fields_are_exact(data, ["accepted"], ["accepted"]):
-				return null
+			if not _fields_are_exact(data, ["accepted"], ["accepted"]): return null
 			return YesNoBody.new(bool(data.get("accepted", false))) if data.size() == 1 and data.get("accepted") is bool else null
 		InteractionRequest.INDEXED_CHOICE, InteractionRequest.ENCOUNTER_CHOICE:
-			if not _fields_are_exact(data, ["index", "cancelled", "takeNote"]):
-				return null
-			if data.has("index") and not data["index"] is int:
-				return null
-			if data.has("cancelled") and not data["cancelled"] is bool:
-				return null
-			if data.has("takeNote") and not data["takeNote"] is bool:
-				return null
+			if not _fields_are_exact(data, ["index", "cancelled", "takeNote"]): return null
+			if data.has("index") and not data["index"] is int or data.has("cancelled") and not data["cancelled"] is bool or data.has("takeNote") and not data["takeNote"] is bool: return null
 			return ChoiceBody.new(int(data.get("index", -1)), data.get("cancelled", false), data.get("takeNote", false))
+		InteractionRequest.NUMBER_INPUT:
+			if not _fields_are_exact(data, ["value"], ["value"]) or not data["value"] is int: return null
+			var number_value: int = data["value"]
+			return NumberBody.new(number_value)
 	return null
 
 

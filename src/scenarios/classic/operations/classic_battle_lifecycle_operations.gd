@@ -12,6 +12,7 @@ var _rules: RealmzRules
 var _rewards: ClassicRewardOperations
 var _request_builder: CombatInteractionRequestBuilder
 var _macros: ScenarioMacroLifecycle
+var _safe_hooks: ClassicBattleSafeHookActions
 
 
 func _init(content: RealmzContent, game_state: GameState, rng: RealmzRng, rules: RealmzRules, rewards: RefCounted, macros: ScenarioMacroLifecycle) -> void:
@@ -22,6 +23,7 @@ func _init(content: RealmzContent, game_state: GameState, rng: RealmzRng, rules:
 	_rewards = rewards
 	_macros = macros
 	_request_builder = CombatInteractionRequestBuilder.new(content, game_state, rules, rng)
+	_safe_hooks = ClassicBattleSafeHookActions.new(content, game_state, rng, rules)
 
 
 func start_classic_battle(action: ClassicActionDefinition, request_id: String, context: ScenarioExecutionContext = null) -> ScenarioRuntimeOperationResult:
@@ -44,6 +46,8 @@ func resume_battle(continuation: ScenarioRuntimeContinuation, response: Interact
 			return _resume_ally_selection(continuation, response)
 		ScenarioRuntimeContinuation.CLASSIC_COMBAT_FUMBLE, ScenarioRuntimeContinuation.SAFE_COMBAT_FUMBLE:
 			return _resume_fumble_recovery(continuation, response, request_id)
+		ScenarioRuntimeContinuation.CLASSIC_COMBAT_HOOK, ScenarioRuntimeContinuation.SAFE_COMBAT_HOOK:
+			return _resume_hook_question(continuation, response, request_id)
 	return ScenarioRuntimeOperationResult.failed(&"unknown_interaction_continuation", "Battle continuation is unavailable.")
 
 
@@ -243,7 +247,27 @@ func _resume_battle(continuation: ScenarioRuntimeContinuation, response: Interac
 	if dispatch is ScenarioRuntimeOperationResult:
 		return dispatch
 	var result: CombatFlowResult = dispatch if dispatch is CombatFlowResult else null
+	if _safe_hooks.asked(result):
+		return _safe_hooks.ask(combat_continuation, body, [])
 	return _continue_after_combat_result(result, body, continuation, caller, previous_round, request_id)
+
+
+## Replays a hooked spell or item action with one more answer from the player.
+func _resume_hook_question(continuation: ScenarioRuntimeContinuation, response: InteractionResponse, request_id: String) -> ScenarioRuntimeOperationResult:
+	var held := continuation.combat()
+	if held == null or held.hook_action == null or held.caller == null or _game_state.combat == null or _game_state.combat.battle_id != held.battle_id:
+		return ScenarioRuntimeOperationResult.failed(&"invalid_battle_continuation", "The pending battle is unavailable.")
+	var battle := ScenarioCombatContinuations.battle(held.source_kind, held.battle_id, held.caller)
+	var previous_round := _game_state.combat.turns.round_number
+	var answered: Variant = _safe_hooks.answer(held, response, request_id)
+	if answered is ScenarioRuntimeOperationResult:
+		return answered
+	var result: CombatFlowResult = answered
+	if not result.ok and result.is_rejection:
+		# The script could not finish, so the turn goes back to the player.
+		var unavailable: Array[DomainEvent] = [DomainEvent.new(&"combat_action_unavailable", {"actorId": held.hook_action.actor_id, "action": String(held.hook_action.action), "reason": String(result.error_code), "message": result.error_message, "source": "scenario-hook"})]
+		return ScenarioRuntimeOperationResult.waiting(_request_builder.build(request_id), battle, unavailable)
+	return _continue_after_combat_result(result, held.hook_action, battle, held.caller, previous_round, request_id)
 
 
 func _dispatch_combat_response(body: InteractionResponse.CombatBody, continuation: ScenarioRuntimeContinuation, request_id: String) -> Variant:
@@ -257,7 +281,7 @@ func _dispatch_combat_response(body: InteractionResponse.CombatBody, continuatio
 		&"retreat_edge":
 			return _request_edge_retreat(body, continuation, request_id)
 		_:
-			return _execute_combat_action(body)
+			return _execute_combat_action(body, request_id)
 
 
 func _set_combat_auto(body: InteractionResponse.CombatBody, continuation: ScenarioRuntimeContinuation, request_id: String) -> Variant:
@@ -301,7 +325,8 @@ func _request_edge_retreat(body: InteractionResponse.CombatBody, continuation: S
 	return _rules.combat_flow.retreat_character(_game_state, _content, body.actor_id, &"edge", destination, _rng)
 
 
-func _execute_combat_action(body: InteractionResponse.CombatBody) -> Variant:
+func _execute_combat_action(body: InteractionResponse.CombatBody, request_id: String) -> Variant:
+	_safe_hooks.replay([], request_id)
 	match body.action:
 		&"move":
 			if not body.has_destination:
@@ -310,13 +335,20 @@ func _execute_combat_action(body: InteractionResponse.CombatBody) -> Variant:
 		&"cast_spell":
 			if body.spell_id.is_empty():
 				return ScenarioRuntimeOperationResult.rejected(&"invalid_interaction_response", "Combat spell casting requires a spellId string and integer power.")
+			var hooked_cast := _safe_hooks.cast_spell(body)
+			if hooked_cast != null: return hooked_cast
 			var target := body.target_coordinate if body.has_target_coordinate else CombatFlow.INVALID_COORDINATE
 			return _rules.combat_flow.cast_spell(_game_state, _content, body.actor_id, body.target_id, body.spell_id, body.power, _rng, target, body.rotation, body.target_ids, body.target_coordinates)
 		&"use_item":
 			if body.item_instance_id.is_empty():
 				return ScenarioRuntimeOperationResult.rejected(&"invalid_interaction_response", "Combat item use requires an itemInstanceId string.")
+			var hooked_use := _safe_hooks.use_item(body)
+			if hooked_use != null: return hooked_use
 			var target := body.target_coordinate if body.has_target_coordinate else CombatFlow.INVALID_COORDINATE
 			return _rules.combat_flow.use_spell_item(_game_state, _content, body.actor_id, body.target_id, body.item_instance_id, _rng, target, body.rotation, body.target_ids, body.target_coordinates)
+		&"use_scenario_item":
+			var hooked_item := _safe_hooks.use_item(body)
+			return hooked_item if hooked_item != null else ScenarioRuntimeOperationResult.rejected(&"unknown_item_instance", "The selected character does not carry that scenario item.")
 		&"use_scroll":
 			if body.scroll_slot < 0:
 				return ScenarioRuntimeOperationResult.rejected(&"invalid_interaction_response", "Combat scroll use requires an integer scrollSlot.")

@@ -97,7 +97,71 @@ static func defender_condition_modifier(conditions: ConditionSet, include_protec
 	return modifier
 
 
-static func initiative_order(characters: Array[CharacterState], monsters: Array[MonsterState], surprise: int, rng: RealmzRng) -> Array[String]:
+static func character_attacker_modifier(character: CharacterState, definitions: Dictionary = {}) -> int:
+	if character == null: return 0
+	if character.active_effects.is_empty(): return attacker_condition_modifier(character.conditions)
+	var modifier := 0
+	modifier -= absi(ActorEffectiveState.character_condition_value(character, ConditionRules.TANGLED, definitions))
+	modifier += 15 if ActorEffectiveState.has_character_condition(character, ConditionRules.STRONG, definitions) else 0
+	modifier -= 15 if ActorEffectiveState.has_character_condition(character, ConditionRules.SLOW, definitions) else 0
+	modifier -= 10 if ActorEffectiveState.has_character_condition(character, ConditionRules.CONFUSED, definitions) else 0
+	modifier -= 15 if ActorEffectiveState.has_character_condition(character, ConditionRules.BLIND, definitions) else 0
+	modifier += 5 if ActorEffectiveState.has_character_condition(character, ConditionRules.MAGIC_AURA, definitions) else 0
+	modifier -= 5 if ActorEffectiveState.has_character_condition(character, ConditionRules.CURSED, definitions) else 0
+	modifier -= absi(ActorEffectiveState.character_condition_value(character, ConditionRules.HINDERED_ATTACKS, definitions))
+	return modifier
+
+
+static func monster_attacker_modifier(monster: MonsterState, definitions: Dictionary = {}) -> int:
+	if monster == null: return 0
+	if monster.active_effects.is_empty(): return attacker_condition_modifier(monster.conditions)
+	var modifier := 0
+	modifier -= absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.TANGLED, definitions))
+	modifier += 15 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.STRONG, definitions) else 0
+	modifier -= 15 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.SLOW, definitions) else 0
+	modifier -= 10 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.CONFUSED, definitions) else 0
+	modifier -= 15 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.BLIND, definitions) else 0
+	modifier += 5 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.MAGIC_AURA, definitions) else 0
+	modifier -= 5 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.CURSED, definitions) else 0
+	modifier -= absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.HINDERED_ATTACKS, definitions))
+	return modifier
+
+
+static func character_defender_modifier(character: CharacterState, include_protection_from_evil: bool = true, definitions: Dictionary = {}) -> int:
+	if character == null: return 0
+	if character.active_effects.is_empty(): return defender_condition_modifier(character.conditions, include_protection_from_evil)
+	var modifier := -2 * absi(ActorEffectiveState.character_condition_value(character, ConditionRules.SHIELD_FROM_HITS, definitions))
+	modifier += 10 if ActorEffectiveState.has_character_condition(character, ConditionRules.CONFUSED, definitions) else 0
+	modifier += 15 if ActorEffectiveState.has_character_condition(character, ConditionRules.BLIND, definitions) else 0
+	modifier += 15 if ActorEffectiveState.has_character_condition(character, ConditionRules.SLOW, definitions) else 0
+	modifier -= 5 if ActorEffectiveState.has_character_condition(character, ConditionRules.MAGIC_AURA, definitions) else 0
+	modifier += 5 if ActorEffectiveState.has_character_condition(character, ConditionRules.CURSED, definitions) else 0
+	modifier -= 10 if ActorEffectiveState.has_character_condition(character, ConditionRules.INVISIBLE, definitions) else 0
+	modifier += absi(ActorEffectiveState.character_condition_value(character, ConditionRules.TANGLED, definitions))
+	modifier += absi(ActorEffectiveState.character_condition_value(character, ConditionRules.HINDERED_DEFENSE, definitions))
+	modifier -= absi(ActorEffectiveState.character_condition_value(character, ConditionRules.DEFENSE_BONUS, definitions))
+	modifier -= 10 if include_protection_from_evil and ActorEffectiveState.has_character_condition(character, ConditionRules.PROTECTION_FROM_EVIL, definitions) else 0
+	return modifier
+
+
+static func monster_defender_modifier(monster: MonsterState, include_protection_from_evil: bool = true, definitions: Dictionary = {}) -> int:
+	if monster == null: return 0
+	if monster.active_effects.is_empty(): return defender_condition_modifier(monster.conditions, include_protection_from_evil)
+	var modifier := -2 * absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.SHIELD_FROM_HITS, definitions))
+	modifier += 10 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.CONFUSED, definitions) else 0
+	modifier += 15 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.BLIND, definitions) else 0
+	modifier += 15 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.SLOW, definitions) else 0
+	modifier -= 5 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.MAGIC_AURA, definitions) else 0
+	modifier += 5 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.CURSED, definitions) else 0
+	modifier -= 10 if ActorEffectiveState.has_monster_condition(monster, ConditionRules.INVISIBLE, definitions) else 0
+	modifier += absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.TANGLED, definitions))
+	modifier += absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.HINDERED_DEFENSE, definitions))
+	modifier -= absi(ActorEffectiveState.monster_condition_value(monster, ConditionRules.DEFENSE_BONUS, definitions))
+	modifier -= 10 if include_protection_from_evil and ActorEffectiveState.has_monster_condition(monster, ConditionRules.PROTECTION_FROM_EVIL, definitions) else 0
+	return modifier
+
+
+static func initiative_order(characters: Array[CharacterState], monsters: Array[MonsterState], surprise: int, rng: RealmzRng, definitions: Dictionary = {}) -> Array[String]:
 	var order: Array[String] = []
 	for character: CharacterState in characters:
 		if character.current_health > 0: order.append(character.id)
@@ -112,18 +176,18 @@ static func initiative_order(characters: Array[CharacterState], monsters: Array[
 		order[swap_index] = held
 	for left: int in order.size():
 		for right: int in range(left, order.size() - 1):
-			if _agility(order[right + 1], characters, monsters) > _agility(order[right], characters, monsters):
+			if _agility(order[right + 1], characters, monsters, definitions) > _agility(order[right], characters, monsters, definitions):
 				var held := order[right]
 				order[right] = order[right + 1]
 				order[right + 1] = held
 	return order
 
 
-static func _agility(id: String, characters: Array[CharacterState], monsters: Array[MonsterState]) -> int:
+static func _agility(id: String, characters: Array[CharacterState], monsters: Array[MonsterState], definitions: Dictionary = {}) -> int:
 	for character: CharacterState in characters:
-		if character.id == id: return character.agility
+		if character.id == id: return ActorEffectiveState.character_stat(character, &"agility", definitions)
 	for monster: MonsterState in monsters:
-		if monster.id == id: return monster.agility
+		if monster.id == id: return ActorEffectiveState.monster_stat(monster, &"agility", definitions)
 	return 0
 
 

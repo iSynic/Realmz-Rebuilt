@@ -40,11 +40,11 @@ func submit_action(state: GameState, content: RealmzContent, actor_id: String, a
 		return CombatFlowResult.failed(&"invalid_combat_actor", "The current combat actor is unavailable.")
 	if action == &"stay_and_fight":
 		return _submit_stay(state, content, actor, rng)
-	if not CombatActivationConditions.accepts_commands(combat, actor):
+	if not CombatActivationConditions.accepts_commands(combat, actor, content.status_effects):
 		return CombatFlowResult.failed(&"invalid_combat_actor", "The current combat actor is unavailable.")
 	if action == &"auto" and actor.traitor:
 		# Castle's Auto button animates the character again (combatinfo-combatchoice.c:166-182).
-		combat.turns.active_turn.action = CombatActivationConditions.FLEEING_ACTION if actor.conditions.is_active(ConditionRules.RUNS_AWAY) else CombatActivationConditions.ANIMATED_ACTION
+		combat.turns.active_turn.action = CombatActivationConditions.FLEEING_ACTION if ActorEffectiveState.has_character_condition(actor, ConditionRules.RUNS_AWAY, content.status_effects) else CombatActivationConditions.ANIMATED_ACTION
 		var auto_events: Array[DomainEvent] = []
 		return _context.automation().process_monster_turns(state, content, rng, auto_events)
 	if action == &"auto":
@@ -77,7 +77,7 @@ func _submit_standard_action(state: GameState, content: RealmzContent, actor: Ch
 		&"turn_undead":
 			return turn_undead(state, content, actor, rng)
 		&"undo":
-			return _submit_undo(state, actor)
+			return _submit_undo(state, content, actor)
 		&"finish", &"pass":
 			return _submit_pass(state, content, actor, action, rng)
 		_:
@@ -111,7 +111,7 @@ func _submit_stay(state: GameState, content: RealmzContent, actor: CharacterStat
 
 
 func _submit_guard(state: GameState, content: RealmzContent, actor: CharacterState, rng: RealmzRng) -> CombatFlowResult:
-	prepare_character_turn(state.combat, actor)
+	prepare_character_turn(state.combat, actor, content.status_effects)
 	var guard_roll := rng.draw(100, &"combat.guard-sound")
 	var guard_sound := 10121 if guard_roll < 50 else 10123
 	state.combat.actor_statuses.set_guarding(actor.id, true)
@@ -121,11 +121,11 @@ func _submit_guard(state: GameState, content: RealmzContent, actor: CharacterSta
 
 
 func _submit_delay(state: GameState, content: RealmzContent, actor: CharacterState, rng: RealmzRng) -> CombatFlowResult:
-	var probe := probe_delay(state, actor.id)
+	var probe := probe_delay(state, actor.id, content.status_effects)
 	if not probe.allowed:
 		return CombatFlowResult.rejected(&"combat_delay_unavailable", probe.reason_text)
-	prepare_character_turn(state.combat, actor)
-	actor.attacks_remaining = _context.arithmetic.signed_16(actor.attacks_remaining - actor.normal_attacks - actor.attack_bonus)
+	prepare_character_turn(state.combat, actor, content.status_effects)
+	actor.attacks_remaining = _context.arithmetic.signed_16(actor.attacks_remaining - ActorEffectiveState.character_stat(actor, &"normal_attacks", content.status_effects) - ActorEffectiveState.character_stat(actor, &"attack_bonus", content.status_effects))
 	var round_advanced := state.combat.delay_active_actor()
 	var events: Array[DomainEvent] = []
 	_context.rounds().after_turn_changed(state, content, rng, events, round_advanced)
@@ -134,10 +134,10 @@ func _submit_delay(state: GameState, content: RealmzContent, actor: CharacterSta
 
 
 func _submit_bandage(state: GameState, content: RealmzContent, actor: CharacterState, target_id: String, rng: RealmzRng) -> CombatFlowResult:
-	var probe := probe_bandage(state, actor.id, target_id)
+	var probe := probe_bandage(state, actor.id, target_id, content.status_effects)
 	if not probe.allowed:
 		return CombatFlowResult.rejected(&"combat_bandage_unavailable", probe.reason_text)
-	prepare_character_turn(state.combat, actor)
+	prepare_character_turn(state.combat, actor, content.status_effects)
 	if not state.combat.actor_statuses.set_character_bleeding(target_id, false):
 		return CombatFlowResult.failed(&"invalid_bandage_target", "The selected bleeding state could not be cleared.")
 	actor.attacks_remaining = 0
@@ -152,8 +152,8 @@ func _submit_bandage(state: GameState, content: RealmzContent, actor: CharacterS
 	return CombatFlowResult.from_combat(state.combat, events)
 
 
-func _submit_undo(state: GameState, actor: CharacterState) -> CombatFlowResult:
-	var probe := probe_undo(state, actor.id)
+func _submit_undo(state: GameState, content: RealmzContent, actor: CharacterState) -> CombatFlowResult:
+	var probe := probe_undo(state, actor.id, content.status_effects)
 	if not probe.allowed:
 		return CombatFlowResult.rejected(&"combat_undo_unavailable", probe.reason_text)
 	var combat := state.combat
@@ -161,18 +161,18 @@ func _submit_undo(state: GameState, actor: CharacterState) -> CombatFlowResult:
 	var start_position := combat.turns.undo_state.start_position
 	if from_position != start_position and not combat.battlefield.actors.move_actor(actor.id, start_position):
 		return CombatFlowResult.failed(&"combat_undo_position_blocked", "The activation-start position is no longer available.")
-	actor.attacks_remaining = _context.arithmetic.signed_16(actor.attacks_remaining - actor.normal_attacks - actor.attack_bonus)
+	actor.attacks_remaining = _context.arithmetic.signed_16(actor.attacks_remaining - ActorEffectiveState.character_stat(actor, &"normal_attacks", content.status_effects) - ActorEffectiveState.character_stat(actor, &"attack_bonus", content.status_effects))
 	combat.turns.restart_active_turn_after_undo()
-	prepare_character_turn(combat, actor)
+	prepare_character_turn(combat, actor, content.status_effects)
 	var events: Array[DomainEvent] = [DomainEvent.new(&"sound_requested", {"soundId": 664, "waitForCompletion": false, "source": "classic-combat-undo"})]
-	if not actor.conditions.is_active(ConditionRules.ANIMATED):
+	if not ActorEffectiveState.has_character_condition(actor, ConditionRules.ANIMATED, content.status_effects):
 		events.append(DomainEvent.new(&"sound_requested", {"soundId": 138, "waitForCompletion": false, "source": "classic-combat-activation"}))
 	events.append(DomainEvent.new(&"combat_turn_undone", {"actorId": actor.id, "from": [from_position.x, from_position.y], "to": [start_position.x, start_position.y], "attacksRemaining": actor.attacks_remaining, "movementRemaining": actor.movement, "source": "classic"}))
 	return CombatFlowResult.from_combat(state.combat, events)
 
 
 func _submit_pass(state: GameState, content: RealmzContent, actor: CharacterState, action: StringName, rng: RealmzRng) -> CombatFlowResult:
-	prepare_character_turn(state.combat, actor)
+	prepare_character_turn(state.combat, actor, content.status_effects)
 	actor.movement = 0
 	state.combat.actor_statuses.set_guarding(actor.id, false)
 	var events: Array[DomainEvent] = [DomainEvent.new(&"combat_turn_passed", {"actorId": actor.id, "action": String(action)})]
@@ -193,7 +193,7 @@ func _action_waits_for_continuation(combat: CombatState, action: StringName, res
 
 func _switch_character_weapon(state: GameState, content: RealmzContent, actor: CharacterState) -> CombatFlowResult:
 	var combat := state.combat
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipment.valid:
 		return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 	var current_mode := combat.actor_statuses.character_weapon_mode(actor.id)
@@ -203,7 +203,7 @@ func _switch_character_weapon(state: GameState, content: RealmzContent, actor: C
 	var profile := _context.reactions().character_projectile_profile(actor, content, equipment, state)
 	if next_mode == &"missile" and profile.error_code == &"projectile_enemy_adjacent":
 		return CombatFlowResult.rejected(profile.error_code, profile.error_message)
-	prepare_character_turn(combat, actor)
+	prepare_character_turn(combat, actor, content.status_effects)
 	if not combat.actor_statuses.set_character_weapon_mode(actor.id, next_mode):
 		return CombatFlowResult.failed(&"invalid_weapon_mode", "The active character's battle weapon mode could not be changed.")
 	return CombatFlowResult.from_combat(state.combat, [DomainEvent.new(&"combat_weapon_mode_changed", {"actorId": actor.id, "mode": String(next_mode)})])
@@ -213,7 +213,7 @@ func _switch_character_weapon(state: GameState, content: RealmzContent, actor: C
 func _submit_character_attack(state: GameState, content: RealmzContent, actor: CharacterState, target_id: String, rng: RealmzRng, allow_friendly_contact: bool = false, melee_contact: bool = false) -> CombatFlowResult:
 	var combat := state.combat
 	var events: Array[DomainEvent] = []
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipment.valid: return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 	if combat.actor_statuses.character_weapon_mode(actor.id) == &"missile" and not melee_contact: return fire_character_projectile(state, content, actor, equipment, target_id, rng)
 	if combat.battlefield == null: return CombatFlowResult.failed(&"missing_battlefield", "Melee requires the session-owned Classic battlefield.")
@@ -222,12 +222,12 @@ func _submit_character_attack(state: GameState, content: RealmzContent, actor: C
 	if monster_target != null and monster_target.current_health > 0 and (monster_target.classic_traitor != actor.classic_traitor or allow_friendly_contact):
 		var definition := content.combat.monster_by_id(monster_target.definition_id)
 		if definition == null: return CombatFlowResult.failed(&"unknown_monster_definition", "The selected monster has no immutable definition.")
-		prepare_character_turn(combat, actor)
+		prepare_character_turn(combat, actor, content.status_effects)
 		combat.turns.invalidate_undo()
 		combat.turns.active_turn.physical_action_committed = true
 		combat.turns.active_turn.classic_physical_active = true
 		combat.classic_blank_rounds = 0
-		var resolution := _context.combat.resolve_character_attack(actor, equipment, monster_target, definition, rng, state.clock.day(), false, true, combat.dropped_items.can_queue())
+		var resolution := _context.combat.resolve_character_attack(actor, equipment, monster_target, definition, rng, state.clock.day(), false, true, combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 		if resolution.total_damage() > 0: combat.actor_statuses.mark_attacked(monster_target.id)
 		if resolution.fumbled and not _events.commit_character_fumble(state, content, actor, equipment, events): return CombatFlowResult.failed(&"invalid_fumble_state", "The fumbled melee weapon could not enter the battle recovery queue.")
 		_events.append_character_attack_audio(events, actor, equipment, resolution, &"monster", monster_target.id)
@@ -241,14 +241,14 @@ func _submit_character_attack(state: GameState, content: RealmzContent, actor: C
 	else:
 		var character_target := state.party.character_by_id(target_id)
 		if character_target == null or character_target.id == actor.id or character_target.current_health <= 0 or (character_target.classic_traitor == actor.classic_traitor and not allow_friendly_contact): return CombatFlowResult.rejected(&"invalid_combat_target", "The selected combatant is unavailable to this allegiance.")
-		var target_equipment := _context.equipment.combat_equipment(character_target, content.items.definitions())
+		var target_equipment := _context.equipment.combat_equipment(character_target, content.items.definitions(), content.status_effects)
 		if not target_equipment.valid: return CombatFlowResult.failed(target_equipment.error_code, target_equipment.error_message)
-		prepare_character_turn(combat, actor)
+		prepare_character_turn(combat, actor, content.status_effects)
 		combat.turns.invalidate_undo()
 		combat.turns.active_turn.physical_action_committed = true
 		combat.turns.active_turn.classic_physical_active = true
 		combat.classic_blank_rounds = 0
-		var resolution := _context.combat.resolve_character_attack_character(actor, equipment, character_target, target_equipment, rng, false, true, combat.dropped_items.can_queue())
+		var resolution := _context.combat.resolve_character_attack_character(actor, equipment, character_target, target_equipment, rng, false, true, combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 		if resolution.total_damage() > 0: combat.actor_statuses.mark_attacked(character_target.id)
 		if resolution.fumbled and not _events.commit_character_fumble(state, content, actor, equipment, events): return CombatFlowResult.failed(&"invalid_fumble_state", "The fumbled melee weapon could not enter the battle recovery queue.")
 		_events.append_character_attack_audio(events, actor, equipment, resolution, &"character", character_target.id)
@@ -265,7 +265,7 @@ func _prepare_character_projectile(state: GameState, content: RealmzContent, act
 	var combat := state.combat
 	if combat.actor_statuses.character_weapon_mode(actor.id) != &"missile":
 		return CombatFlowResult.failed(&"projectile_power_roll_unavailable", "Random projectile power is available only in missile weapon mode.")
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	var profile := _context.reactions().character_projectile_profile(actor, content, equipment, state)
 	if profile.error_code == &"projectile_enemy_adjacent":
 		return CombatFlowResult.rejected(profile.error_code, profile.error_message)
@@ -276,29 +276,29 @@ func _prepare_character_projectile(state: GameState, content: RealmzContent, act
 	if equipment.missile_ammunition != null and equipment.missile_ammunition.special_2 > 1100:
 		projectile_item = equipment.missile_ammunition
 		instance_id = equipment.missile_ammunition_instance_id
-	prepare_character_turn(combat, actor)
+	prepare_character_turn(combat, actor, content.status_effects)
 	var power := rng.draw(7, StringName("combat.projectile.%s.power" % instance_id))
 	if not combat.turns.stage_random_item_power(actor.id, instance_id, power, projectile_item.id if state.adventure_rules.free_targeting_cancellation else ""):
 		return CombatFlowResult.failed(&"projectile_power_roll_unavailable", "The projectile power could not be staged for this activation.")
 	return CombatFlowResult.from_combat(state.combat, [DomainEvent.new(&"combat_projectile_power_staged", {"actorId": actor.id, "itemInstanceId": instance_id, "itemId": projectile_item.id, "power": power, "source": "classic"})])
 
 
-func probe_delay(state: GameState, actor_id: String) -> CombatCommandProbe:
+func probe_delay(state: GameState, actor_id: String, definitions: Dictionary = {}) -> CombatCommandProbe:
 	var actor := state.party.character_by_id(actor_id) if state != null else null
 	var combat := state.combat if state != null else null
-	if actor == null or combat == null or combat.completed or combat.turns.active_actor_id() != actor_id or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor):
+	if actor == null or combat == null or combat.completed or combat.turns.active_actor_id() != actor_id or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor, definitions):
 		return CombatCommandProbe.new(false, "Only the active player-controlled character can Delay.")
-	if not is_fresh_character_activation(combat, actor):
+	if not is_fresh_character_activation(combat, actor, definitions):
 		return CombatCommandProbe.new(false, "Delay is available only before moving, attacking, or casting this activation.")
 	return CombatCommandProbe.new(true)
 
 
-func probe_undo(state: GameState, actor_id: String) -> CombatCommandProbe:
+func probe_undo(state: GameState, actor_id: String, definitions: Dictionary = {}) -> CombatCommandProbe:
 	var actor := state.party.character_by_id(actor_id) if state != null else null
 	var combat := state.combat if state != null else null
 	if actor == null or combat == null or combat.completed or combat.turns.active_actor_id() != actor_id or actor.current_health <= 0:
 		return CombatCommandProbe.new(false, "Only the active living character can Undo.")
-	if actor.traitor or actor.conditions.is_active(ConditionRules.HELPLESS) or actor.conditions.is_active(ConditionRules.CONFUSED):
+	if actor.traitor or ActorEffectiveState.has_character_condition(actor, ConditionRules.HELPLESS, definitions) or ActorEffectiveState.has_character_condition(actor, ConditionRules.CONFUSED, definitions):
 		return CombatCommandProbe.new(false, "This character's current combat state prevents Undo.")
 	if combat.pending_reaction != null or combat.pending_monster_attack != null:
 		return CombatCommandProbe.new(false, "Resolve the current combat result before using Undo.")
@@ -323,12 +323,12 @@ func bandage_candidate_ids(state: GameState) -> Array[String]:
 	return result
 
 
-func probe_bandage(state: GameState, actor_id: String, target_id: String = "") -> CombatCommandProbe:
+func probe_bandage(state: GameState, actor_id: String, target_id: String = "", definitions: Dictionary = {}) -> CombatCommandProbe:
 	var actor := state.party.character_by_id(actor_id) if state != null else null
 	var combat := state.combat if state != null else null
-	if actor == null or combat == null or combat.completed or combat.turns.active_actor_id() != actor_id or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor):
+	if actor == null or combat == null or combat.completed or combat.turns.active_actor_id() != actor_id or actor.current_health <= 0 or not CombatActivationConditions.accepts_commands(combat, actor, definitions):
 		return CombatCommandProbe.new(false, "Only the active player-controlled character can Bandage.")
-	if not is_fresh_character_activation(combat, actor):
+	if not is_fresh_character_activation(combat, actor, definitions):
 		return CombatCommandProbe.new(false, "Bandage is available only before moving, attacking, or casting this activation.")
 	var candidates := bandage_candidate_ids(state)
 	if candidates.is_empty():
@@ -377,7 +377,7 @@ func turn_undead(state: GameState, content: RealmzContent, actor: CharacterState
 	var macro_count := _turn_undead_macro_count(combat, content, target_ids)
 	if macro_count > CombatDeathMacroState.MAX_DEATH_MACROS - combat.death_macros.ids().size():
 		return CombatFlowResult.failed(&"combat_turn_undead_macro_limit", "Turn Undead would exceed the bounded death-macro queue.")
-	prepare_character_turn(combat, actor)
+	prepare_character_turn(combat, actor, content.status_effects)
 	combat.turns.invalidate_undo()
 	var events: Array[DomainEvent] = [DomainEvent.new(&"sound_requested", {"soundId": 659, "waitForCompletion": false, "source": "classic-combat-turn-undead"})]
 	combat.actor_statuses.mark_turn_undead_used(actor.id)
@@ -401,15 +401,16 @@ func _turn_undead_macro_count(combat: CombatState, content: RealmzContent, targe
 func _resolve_turn_undead_target(combat: CombatState, content: RealmzContent, actor: CharacterState, target_id: String, rng: RealmzRng, events: Array[DomainEvent]) -> void:
 	var target := combat.roster.monster_by_id(target_id)
 	var definition := content.combat.monster_by_id(target.definition_id)
-	var threshold := maxi(25, 100 - actor.ability_value(13) + 5 * target.hit_dice) + target.magic_resistance
+	var target_hd := ActorEffectiveState.monster_stat(target, &"hit_dice", content.status_effects)
 	var roll := rng.draw(100, StringName("combat.turn-undead.%s" % target.id))
+	var threshold := maxi(25, 100 - actor.ability_value(13) + 5 * target_hd) + ActorEffectiveState.monster_stat(target, &"magic_resistance", content.status_effects)
 	var margin := roll - threshold
 	var result_kind := "resisted"
 	var experience_award := 0
 	if margin > 0 and margin < 30:
 		result_kind = "destroyed"
 		actor.lifetime_record.record_turn_undead(true)
-		experience_award = 25 * target.hit_dice
+		experience_award = 25 * target_hd
 		target.current_health = 0
 		events.append(DomainEvent.new(&"sound_requested", {"soundId": 132, "waitForCompletion": false, "source": "classic-combat-turn-undead"}))
 		if not CombatDeathMacroOperations.queue_spell(combat, target, definition):
@@ -417,7 +418,7 @@ func _resolve_turn_undead_target(combat: CombatState, content: RealmzContent, ac
 	elif margin >= 30:
 		result_kind = "turned"
 		actor.lifetime_record.record_turn_undead(false)
-		experience_award = 50 * target.hit_dice
+		experience_award = 50 * target_hd
 		target.classic_traitor = actor.classic_traitor
 		target.target_id = ""
 		combat.actor_statuses.set_guarding(target.id, false)
@@ -450,8 +451,8 @@ func _finish_turn_undead(state: GameState, content: RealmzContent, actor: Charac
 	return CombatFlowResult.from_combat(state.combat, events)
 
 
-static func is_fresh_character_activation(combat: CombatState, actor: CharacterState) -> bool:
-	return combat.turns.active_turn == null or (actor.movement == actor.maximum_movement and not combat.turns.active_turn.physical_action_committed and combat.turns.active_turn.spell_cast_count == 0)
+static func is_fresh_character_activation(combat: CombatState, actor: CharacterState, definitions: Dictionary = {}) -> bool:
+	return combat.turns.active_turn == null or (actor.movement == ActorEffectiveState.character_stat(actor, &"maximum_movement", definitions) and not combat.turns.active_turn.physical_action_committed and combat.turns.active_turn.spell_cast_count == 0)
 
 
 static func mark_character_bleeding(state: GameState, character: CharacterState, defeated: bool) -> void:
@@ -489,7 +490,7 @@ func cause_active_fumble(state: GameState, content: RealmzContent, actor_id: Str
 		return CombatFlowResult.from_combat(state.combat, [DomainEvent.new(&"combat_fumble_skipped", {"combatantId": actor_id, "reason": String(reason), "source": "classic"})])
 	var events: Array[DomainEvent] = []
 	var character := state.party.character_by_id(actor_id)
-	var equipment := _context.equipment.combat_equipment(character, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(character, content.items.definitions(), content.status_effects)
 	if not equipment.valid:
 		return CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 	if not equipment.is_armed():
@@ -521,17 +522,20 @@ func fire_character_projectile(state: GameState, content: RealmzContent, actor: 
 		return CombatFlowResult.rejected(&"projectile_target_unavailable", "The target is outside the Classic projectile range or line of sight.")
 	var target := combat.roster.monster_by_id(target_id)
 	if target == null:
-		prepare_character_turn(combat, actor)
+		prepare_character_turn(combat, actor, content.status_effects)
 		return _context.magic_flow().fire_item_missile(state, content, actor, profile.item_instance_id, target_id, profile.power_level, rng, false)
 	var definition := content.combat.monster_by_id(target.definition_id)
 	var caste := content.characters.caste_by_id(actor.caste_id)
 	if definition == null or caste == null:
 		return CombatFlowResult.failed(&"projectile_target_unavailable", "Projectile resolution requires the target monster and caster caste definitions.")
-	prepare_character_turn(combat, actor)
+	prepare_character_turn(combat, actor, content.status_effects)
 	if not _context.inventory.use_charge(actor, profile.item_instance_id, profile.item):
 		return CombatFlowResult.failed(&"projectile_charge_unavailable", "The selected projectile charge could not be consumed atomically.")
 	combat.turns.invalidate_undo()
-	var resolution := _context.magic.resolve_character_projectile(actor, caste, profile.item, target, profile.spell, profile.power_level, rng)
+	var events: Array[DomainEvent] = []
+	var prev_magic_hooks := _context.magic.set_hook_context(RuleHookContext.active(state, content, _context.hooks, events))
+	var resolution := _context.magic.resolve_character_projectile(actor, caste, profile.item, target, profile.spell, profile.power_level, rng, content.status_effects)
+	_context.magic.set_hook_context(prev_magic_hooks)
 	if resolution == null:
 		return CombatFlowResult.failed(&"unsupported_projectile_spell", "The selected projectile cannot be resolved by the source-backed missile rules.")
 	actor.lifetime_record.add_projectile_damage_given(resolution.total_damage, resolution.hit_count, resolution.miss_count, resolution.target_defeated)
@@ -542,7 +546,6 @@ func fire_character_projectile(state: GameState, content: RealmzContent, actor: 
 	combat.turns.consume_random_item_power(profile.item_instance_id)
 	actor.attacks_remaining = _context.arithmetic.signed_16(actor.attacks_remaining - 2)
 	actor.movement = maxi(0, actor.movement - 12)
-	var events: Array[DomainEvent] = []
 	CombatSpellEventBuilder.append_weapon_projectile(events, actor.id, target.id, profile.spell, resolution, "classic-combat-projectile")
 	events.append(DomainEvent.new(&"combat_projectile_resolved", {
 		"actorId": actor.id, "targetId": target.id, "targetKind": "monster", "itemId": profile.item.id, "spellId": profile.spell.id,
@@ -572,24 +575,24 @@ static func projectile_spell_unavailable_reason(spell: SpellDefinition) -> Strin
 	return ""
 
 
-func prepare_character_turn(combat: CombatState, character: CharacterState) -> void:
+func prepare_character_turn(combat: CombatState, character: CharacterState, definitions: Dictionary = {}) -> void:
 	if combat.turns.active_turn != null:
 		return
 	combat.turns.begin_active_turn()
 	combat.turns.begin_character_undo(character.id, combat.battlefield)
-	var movement := character.maximum_movement
-	var tangled := character.conditions.value(ConditionRules.TANGLED)
+	var movement := ActorEffectiveState.character_stat(character, &"maximum_movement", definitions)
+	var tangled := ActorEffectiveState.character_condition_value(character, ConditionRules.TANGLED, definitions)
 	if tangled > 0:
 		movement -= tangled
-	if character.conditions.is_active(ConditionRules.SLOW):
+	if ActorEffectiveState.has_character_condition(character, ConditionRules.SLOW, definitions):
 		movement /= 2
-	var helpless := character.conditions.is_active(ConditionRules.HELPLESS)
+	var helpless := ActorEffectiveState.has_character_condition(character, ConditionRules.HELPLESS, definitions)
 	if helpless:
 		movement = 0
 	character.movement = maxi(0, movement)
 	var carried_half_attack := 1 if character.attacks_remaining > 0 else 0
-	var haste_half_attacks := 4 if character.conditions.is_active(ConditionRules.SPEEDY) else 0
-	character.attacks_remaining = 0 if helpless else _context.arithmetic.signed_16(carried_half_attack + character.normal_attacks + character.attack_bonus + haste_half_attacks)
+	var haste_half_attacks := 4 if ActorEffectiveState.has_character_condition(character, ConditionRules.SPEEDY, definitions) else 0
+	character.attacks_remaining = 0 if helpless else _context.arithmetic.signed_16(carried_half_attack + ActorEffectiveState.character_stat(character, &"normal_attacks", definitions) + ActorEffectiveState.character_stat(character, &"attack_bonus", definitions) + haste_half_attacks)
 
 
 func consume_character_attack(character: CharacterState) -> void:

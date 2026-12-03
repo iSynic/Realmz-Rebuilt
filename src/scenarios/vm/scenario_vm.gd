@@ -178,7 +178,10 @@ func resume(response: InteractionResponse, runtime: RealmzRuntimeApi) -> Scenari
 	var retry := call.continuation.kind == ScenarioRuntimeContinuation.CLASSIC_REWARD
 	var counter := _state.request_counter
 	var continuation := call.continuation.copy()
-	if call.return_kind == ScenarioOperationExecutionRecord.ReturnKind.CLASSIC: runtime.bind_execution(_state.classic, _state.records[-2].classic)
+	if call.return_kind == ScenarioOperationExecutionRecord.ReturnKind.CLASSIC:
+		runtime.bind_execution(_state.classic, _state.records[-2].classic)
+	elif call.return_kind == ScenarioOperationExecutionRecord.ReturnKind.SAFE and _state.records.size() >= 2 and _state.records[-2].kind == ScenarioExecutionRecord.Kind.SAFE:
+		runtime.bind_execution(_state.classic, ScenarioSafeExecutionRules.owning_classic_invocation(_state, _state.records[-2].safe.invocation_owner_id))
 	var operation := runtime.resume_safe(continuation, response, _state.next_request_id()) if call.return_kind == ScenarioOperationExecutionRecord.ReturnKind.SAFE else runtime.resume_classic(continuation, response, _state.next_request_id())
 	if operation.is_rejection:
 		_state.request_counter = counter
@@ -262,6 +265,32 @@ func is_active() -> bool:
 
 func pending_request() -> InteractionRequest:
 	return _state.pending_request
+
+
+func execution_state() -> ScenarioExecutionState:
+	return _state
+
+
+func start_hook_action(action_id: String, calling_context: StringName, hook_fields: Dictionary, context: ScenarioExecutionContext = null) -> ScenarioVmResult:
+	if _definition == null or is_active() or _state.pending_request != null:
+		return ScenarioVmResult.failed(&"scenario_already_running", "An interactive hook requires an idle Scenario VM.")
+	var action := _definition.action_by_id(action_id)
+	if action == null:
+		return ScenarioVmResult.failed(&"unknown_scenario_action", "Hook Scenario Action '%s' is unavailable." % action_id)
+	var arguments: Dictionary = {}
+	for parameter: ScenarioActionParameter in action.parameters():
+		if hook_fields.has(parameter.name):
+			arguments[parameter.name] = hook_fields[parameter.name]
+	_bind_saved_header = false
+	_state.completion = ScenarioNativeCompletion.new()
+	var pushed := _push_action(action_id, arguments, "", calling_context, ScenarioExecutionContext.empty() if context == null else context, false)
+	if pushed.state == ScenarioVmResult.State.FAILED:
+		return pushed
+	var top: ScenarioExecutionRecord = _state.records.back()
+	top.safe.scope.hook_fields = hook_fields.duplicate(true)
+	_state.halted = false
+	_state.last_outcome = null
+	return ScenarioVmResult.completed()
 
 
 func _step_classic(entry: ScenarioClassicInvocationRecord, runtime: RealmzRuntimeApi) -> ScenarioVmResult:
@@ -541,6 +570,7 @@ func _step_safe(record: ScenarioSafeExecutionRecord, runtime: RealmzRuntimeApi) 
 			if not arguments["ok"]: return ScenarioVmActionRules.expression_failure(arguments)
 			record.cursor += 1
 			var saved_code := _state.classic.code.copy() if instruction.capability == "core.combat.start" and _state.classic.code != null else null
+			runtime.bind_execution(_state.classic, ScenarioSafeExecutionRules.owning_classic_invocation(_state, record.invocation_owner_id))
 			return _accept_operation(runtime.execute_safe(instruction.capability, ScenarioVmActionRules.argument_values(arguments), _state.next_request_id()), ScenarioOperationExecutionRecord.ReturnKind.SAFE, runtime, instruction.result_target, "", -1, saved_code)
 		SafeInstructionDefinition.Kind.CALL_ACTION:
 			var arguments := SafeExpressionEvaluator.evaluate_instruction_arguments(instruction, record.scope, runtime)

@@ -58,7 +58,7 @@ func advance_charmed_character(state: GameState, content: RealmzContent, actor: 
 	var combat := state.combat
 	contact_target_id = ""
 	failure_result = null
-	_context.actions().prepare_character_turn(combat, actor)
+	_context.actions().prepare_character_turn(combat, actor, content.status_effects)
 	var resumed := combat.pending_reaction != null
 	if resumed:
 		var continuation: int = _context.reactions().continue_pending_reaction(state, content, rng, events)
@@ -130,7 +130,7 @@ func process_loyal_duties(state: GameState, content: RealmzContent, actor: Chara
 	var combat := state.combat
 	var bleeding := _context.actions().bandage_candidate_ids(state)
 	if not bleeding.is_empty():
-		_context.actions().prepare_character_turn(combat, actor)
+		_context.actions().prepare_character_turn(combat, actor, content.status_effects)
 		if not combat.actor_statuses.set_character_bleeding(bleeding[0], false):
 			failure_result = CombatFlowResult.failed(&"invalid_bandage_target", "The bleeding state could not be cleared.")
 			return DUTY_NONE
@@ -183,7 +183,7 @@ func _is_present_opponent(state: GameState, actor: CharacterState, id: String) -
 ## strikes first and stops guarding. Returns APPROACH_CONTACT when the choice may go on, otherwise the suspended
 ## reaction result.
 func _guard_strikes(state: GameState, content: RealmzContent, actor: CharacterState, destination: Vector2i, rng: RealmzRng, events: Array[DomainEvent]) -> int:
-	var guards := _context.reactions().guarding_hostiles(state, actor.id)
+	var guards := _context.reactions().guarding_hostiles(state, actor.id, Vector2i(-1, -1), content.status_effects)
 	if guards.is_empty():
 		return APPROACH_CONTACT
 	var origin := state.combat.battlefield.actors.actor_position(actor.id)
@@ -305,7 +305,7 @@ func process_charmed_missile(state: GameState, content: RealmzContent, actor: Ch
 	var combat := state.combat
 	if combat.pending_reaction != null or not _occupancy.hostile_adjacent_ids(state, actor.id).is_empty():
 		return NO_TARGET
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipment.valid:
 		failure_result = CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 		return NO_TARGET
@@ -314,7 +314,7 @@ func process_charmed_missile(state: GameState, content: RealmzContent, actor: Ch
 	var weapon_spell := content.magic.spell_by_classic_id(absi(equipment.missile_weapon.special_2))
 	if weapon_spell == null or weapon_spell.target_type != 1:
 		return NO_TARGET
-	_context.actions().prepare_character_turn(combat, actor)
+	_context.actions().prepare_character_turn(combat, actor, content.status_effects)
 	var profile := _context.reactions().character_projectile_profile(actor, content, equipment, state)
 	if profile.error_code == &"projectile_power_roll_required":
 		# Castle rolls Rand(7) for a power-eight missile before choosing its target.
@@ -424,7 +424,9 @@ func _fire_physical_missile(state: GameState, content: RealmzContent, actor: Cha
 		failure_result = CombatFlowResult.failed(&"projectile_charge_unavailable", "The animated missile charge could not be consumed atomically.")
 		return NO_TARGET
 	combat.turns.invalidate_undo()
-	var resolution := _context.magic.resolve_character_projectile(actor, caste, profile.item, target, profile.spell, profile.power_level, rng)
+	var prev_magic_hooks := _context.magic.set_hook_context(RuleHookContext.active(state, content, _context.hooks, events))
+	var resolution := _context.magic.resolve_character_projectile(actor, caste, profile.item, target, profile.spell, profile.power_level, rng, content.status_effects)
+	_context.magic.set_hook_context(prev_magic_hooks)
 	if resolution == null:
 		failure_result = CombatFlowResult.failed(&"unsupported_projectile_spell", "The animated missile cannot be resolved by the source-backed missile rules.")
 		return NO_TARGET
@@ -475,7 +477,7 @@ func process_charmed_character_turn(state: GameState, content: RealmzContent, ac
 		return NO_TARGET
 	var character_target := state.party.character_by_id(target_id)
 	var monster_target := state.combat.roster.monster_by_id(target_id)
-	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions())
+	var equipment := _context.equipment.combat_equipment(actor, content.items.definitions(), content.status_effects)
 	if not equipment.valid:
 		failure_result = CombatFlowResult.failed(equipment.error_code, equipment.error_message)
 		return NO_TARGET
@@ -494,7 +496,7 @@ func process_charmed_character_turn(state: GameState, content: RealmzContent, ac
 	active_turn.physical_action_committed = true
 	active_turn.classic_physical_active = true
 	state.combat.classic_blank_rounds = 0
-	var resolution := _context.combat.resolve_character_attack(actor, equipment, monster_target, target_definition, rng, state.clock.day(), false, true, state.combat.dropped_items.can_queue())
+	var resolution := _context.combat.resolve_character_attack(actor, equipment, monster_target, target_definition, rng, state.clock.day(), false, true, state.combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		state.combat.actor_statuses.mark_attacked(monster_target.id)
 	if resolution.fumbled and not _context.actions().events().commit_character_fumble(state, content, actor, equipment, events):
@@ -514,14 +516,14 @@ func process_charmed_character_turn(state: GameState, content: RealmzContent, ac
 
 
 func _resolve_charmed_attack_character(state: GameState, content: RealmzContent, actor: CharacterState, equipment: CharacterCombatEquipment, target: CharacterState, active_turn: CombatTurnState, rng: RealmzRng, events: Array[DomainEvent]) -> int:
-	var target_equipment := _context.equipment.combat_equipment(target, content.items.definitions())
+	var target_equipment := _context.equipment.combat_equipment(target, content.items.definitions(), content.status_effects)
 	if not target_equipment.valid:
 		failure_result = CombatFlowResult.failed(target_equipment.error_code, target_equipment.error_message)
 		return NO_TARGET
 	active_turn.physical_action_committed = true
 	active_turn.classic_physical_active = true
 	state.combat.classic_blank_rounds = 0
-	var resolution := _context.combat.resolve_character_attack_character(actor, equipment, target, target_equipment, rng, false, true, state.combat.dropped_items.can_queue())
+	var resolution := _context.combat.resolve_character_attack_character(actor, equipment, target, target_equipment, rng, false, true, state.combat.dropped_items.can_queue(), content.status_effects, RuleHookContext.active(state, content, _context.hooks, events))
 	if resolution.total_damage() > 0:
 		state.combat.actor_statuses.mark_attacked(target.id)
 	if resolution.fumbled and not _context.actions().events().commit_character_fumble(state, content, actor, equipment, events):

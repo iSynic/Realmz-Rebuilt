@@ -98,9 +98,10 @@ func validate_structure(manifest: Dictionary, archive_entries: Array[String]) ->
 	for field: String in required_fields:
 		if not manifest.has(field):
 			return _reject("manifest is missing required field '%s'." % field)
-	if manifest["kind"] != "realmz2.manifest" or manifest["format"] != "realmz2" or not _is_integer(manifest["formatVersion"]) or int(manifest["formatVersion"]) != 2 or not _is_integer(manifest["schemaVersion"]) or not _schema_hashes.has(int(manifest["schemaVersion"])):
+	if manifest["kind"] != "realmz2.manifest" or manifest["format"] != "realmz2" or not _is_integer(manifest["formatVersion"]) or _to_int(manifest["formatVersion"]) != 2 or not _is_integer(manifest["schemaVersion"]) or not _schema_hashes.has(_to_int(manifest["schemaVersion"])):
 		return _reject("Unsupported Realmz 2.0 package or schema version.")
-	if manifest["schemaHash"] != _schema_hashes[int(manifest["schemaVersion"])]:
+	var schema_ver := _to_int(manifest["schemaVersion"])
+	if manifest["schemaHash"] != _schema_hashes[schema_ver]:
 		return _reject("Package schema hash does not match the runtime contract mirror.")
 	if not _is_sha256(manifest["packageHash"]) or not _is_sha256(manifest["contentId"]):
 		return _reject("Manifest package/content identity is malformed.")
@@ -114,6 +115,10 @@ func validate_structure(manifest: Dictionary, archive_entries: Array[String]) ->
 		var readiness_error := capability_error(capability)
 		if not readiness_error.is_empty():
 			return _reject(readiness_error)
+		if schema_ver < 8 and capability in ["realmz.scenario.status-effects-v1", "realmz.scenario.rule-hooks-v1", "realmz.scenario.companions-v1"]:
+			return _reject("Phase 3 capability '%s' requires package schema v8." % str(capability))
+		if schema_ver < 8 and capability == "realmz.scenario.safe-exploration-v1":
+			return _reject("Safe exploration capability '%s' requires package schema v8." % str(capability))
 	if not manifest["files"] is Dictionary:
 		return _reject("Manifest file integrity table is missing.")
 	var expected_entries: Array[String] = ["manifest.json"]
@@ -178,7 +183,22 @@ func _is_sha256(value: Variant) -> bool:
 
 
 func _is_integer(value: Variant) -> bool:
-	return value is int or value is float and is_equal_approx(value, roundf(value))
+	if value is int:
+		return true
+	if value is float:
+		var number: float = value
+		return is_equal_approx(number, roundf(number))
+	return false
+
+
+func _to_int(value: Variant) -> int:
+	if value is int:
+		var integer_val: int = value
+		return integer_val
+	if value is float:
+		var number: float = value
+		return int(number)
+	return -1
 
 
 func _reject(message: String) -> bool:

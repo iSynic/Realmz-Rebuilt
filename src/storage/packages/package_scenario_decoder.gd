@@ -5,7 +5,7 @@ extends PackageDecoderBase
 
 const SUPPORTED_SAFE_CAPABILITIES: Array[String] = RealmzRuntimeApi.SUPPORTED_SAFE_CAPABILITIES
 const SUPPORTED_ACTION_CONTEXTS: Array[String] = ["action", "encounter", "spell", "item", "monster-ai", "lifecycle", "rule-modifier"]
-const SUPPORTED_VALUE_TYPES: Array[String] = ["void", "bool", "int", "float", "string", "location-snapshot", "time-snapshot", "wealth-snapshot", "character-snapshot", "character-snapshot-array", "combat-snapshot", "action-outcome", "encounter-outcome", "effect-outcome", "spell-validation-outcome", "spell-cast-outcome", "spell-effect-outcome", "spell-tick-outcome", "spell-expiration-outcome", "item-outcome", "monster-decision", "rule-modifier", "bool-array", "int-array", "float-array", "string-array"]
+const SUPPORTED_VALUE_TYPES: Array[String] = ["void", "bool", "int", "float", "string", "actor-ref", "effect-ref", "companion-ref", "coord", "location-snapshot", "time-snapshot", "wealth-snapshot", "character-snapshot", "character-snapshot-array", "combat-snapshot", "action-outcome", "encounter-outcome", "effect-outcome", "spell-validation-outcome", "spell-cast-outcome", "spell-effect-outcome", "spell-tick-outcome", "spell-expiration-outcome", "item-outcome", "monster-decision", "rule-modifier", "bool-array", "int-array", "float-array", "string-array", "actor-ref-array", "effect-ref-array", "companion-ref-array", "coord-array"]
 
 var _allow_deferred: bool = false
 var _extra_code_tail: ClassicExtraCodeFault
@@ -13,12 +13,13 @@ var _native_operand_contract := false
 
 func decode_scenario(document: Dictionary, campaign_id: String, allow_deferred: bool = false) -> ScenarioDefinition:
 	_allow_deferred = allow_deferred
-	_native_operand_contract = document.get("schemaVersion", 3) >= 7
+	var schema_ver := _integer(document.get("schemaVersion", 3))
+	_native_operand_contract = schema_ver == 7 or (schema_ver >= 8 and allow_deferred)
 	_extra_code_tail = null
 	if document.has("extraCodeTail"):
 		var tail: Variant = document["extraCodeTail"]
-		if not allow_deferred or not _is_integer(document.get("schemaVersion", 0)) or _integer(document.get("schemaVersion", 0)) not in [5, 6, 7] or not tail is Dictionary or not _exact_fields(tail, ["rowId", "availableBytes"]) or not _is_integer(tail["rowId"]) or not _is_integer(tail["availableBytes"]) or _integer(tail["rowId"]) < 0 or _integer(tail["availableBytes"]) < 1 or _integer(tail["availableBytes"]) > 9:
-			_reject("Scenario Extra Code tail must identify an incomplete imported schema-v5 through v7 row.")
+		if not allow_deferred or not _is_integer(document.get("schemaVersion", 0)) or schema_ver not in [5, 6, 7, 8, 9] or not tail is Dictionary or not _exact_fields(tail, ["rowId", "availableBytes"]) or not _is_integer(tail["rowId"]) or not _is_integer(tail["availableBytes"]) or _integer(tail["rowId"]) < 0 or _integer(tail["availableBytes"]) < 1 or _integer(tail["availableBytes"]) > 9:
+			_reject("Scenario Extra Code tail must identify an incomplete imported schema-v5 through v8 row.")
 			return null
 		_extra_code_tail = ClassicExtraCodeFault.new(_integer(tail["rowId"]), _integer(tail["availableBytes"]))
 	var reference_validator := PackageCrossReferenceValidator.new(_diagnostic)
@@ -27,15 +28,17 @@ func decode_scenario(document: Dictionary, campaign_id: String, allow_deferred: 
 	if not document["stateDefinitions"] is Array or document["stateDefinitions"].size() > 4096 or not document["migrations"] is Array or document["migrations"].size() > 4096 or not _json_safe(document["stateDefinitions"], 0) or not _json_safe(document["migrations"], 0):
 		_reject("Scenario state definitions or migrations are malformed.")
 		return null
+	var state_defs_value: Variant = _construct_state_definitions(document["stateDefinitions"])
 	var programs_value: Variant = _construct_programs(document["programs"])
 	var actions_value: Variant = _construct_scenario_actions(document["scenarioActions"], campaign_id)
 	var hooks_value: Variant = _construct_application_hooks(document["applicationHooks"])
-	if programs_value == null or actions_value == null or hooks_value == null:
+	if state_defs_value == null or programs_value == null or actions_value == null or hooks_value == null:
 		return null
+	var state_defs: Array[ScenarioStateVariableDefinition] = state_defs_value
 	var programs: Array[ScenarioProgramDefinition] = programs_value
 	var actions: Array[ScenarioActionDefinition] = actions_value
 	var hooks: ScenarioApplicationHooks = hooks_value
-	var definition := ScenarioDefinition.new(programs, actions, hooks, allow_deferred)
+	var definition := ScenarioDefinition.new(programs, actions, hooks, allow_deferred, state_defs)
 	for hook: StringName in [ScenarioApplicationHooks.START_GAME, ScenarioApplicationHooks.PARTY_DEATH, ScenarioApplicationHooks.END_ADVENTURE, ScenarioApplicationHooks.SHOP, ScenarioApplicationHooks.TEMPLE]:
 		var hook_program_id := definition.application_hook_program_id(hook)
 		if not hook_program_id.is_empty() and definition.program_by_id(hook_program_id) == null:
@@ -59,6 +62,55 @@ func decode_scenario(document: Dictionary, campaign_id: String, allow_deferred: 
 					_reject("Scenario Action '%s' has an invalid call to '%s'." % [action.id, instruction.action_id])
 					return null
 	return definition
+
+func _construct_state_definitions(value: Variant) -> Variant:
+	var entries: Array = value
+	var definitions: Array[ScenarioStateVariableDefinition] = []
+	var seen: Dictionary = {}
+	for entry: Variant in entries:
+		if not entry is Dictionary:
+			_reject("Scenario state definition is malformed.")
+			return null
+		var record: Dictionary = entry
+		if not _exact_fields(record, ["scope", "name", "valueType", "defaultValue", "description"]):
+			_reject("Scenario state definition is malformed.")
+			return null
+		if not record["scope"] is String or not record["name"] is String or not record["valueType"] is String or not record["description"] is String:
+			_reject("Scenario state definition has malformed metadata fields.")
+			return null
+		var state_scope: String = record["scope"]
+		var var_name: String = record["name"]
+		var value_type: String = record["valueType"]
+		var description: String = record["description"]
+		var key := "%s:%s" % [state_scope, var_name]
+		if state_scope not in ["campaign", "map", "party", "action"] or var_name.is_empty() or var_name.length() > 128 or description.length() > 1024 or value_type not in SUPPORTED_VALUE_TYPES or seen.has(key):
+			_reject("Scenario state definition '%s' has an invalid scope, type, or duplicate name." % var_name)
+			return null
+		var normalized_default: Variant = _normalize_json_value(record["defaultValue"], value_type == "float")
+		if not SafeExpressionEvaluator.value_matches_type(normalized_default, StringName(value_type)):
+			_reject("Scenario state definition '%s' defaultValue does not match type '%s'." % [var_name, value_type])
+			return null
+		seen[key] = true
+		definitions.append(ScenarioStateVariableDefinition.new(state_scope, var_name, StringName(value_type), normalized_default, description))
+	return definitions
+
+func _normalize_json_value(value: Variant, preserve_float: bool = false) -> Variant:
+	if value is float:
+		var number: float = value
+		return number if preserve_float or not _is_integer(number) else _integer(number)
+	if value is Array:
+		var raw_array: Array = value
+		var normalized_array: Array = []
+		for item: Variant in raw_array:
+			normalized_array.append(_normalize_json_value(item, false))
+		return normalized_array
+	if value is Dictionary:
+		var raw_dict: Dictionary = value
+		var normalized_dict: Dictionary = {}
+		for key: Variant in raw_dict.keys():
+			normalized_dict[key] = _normalize_json_value(raw_dict[key], false)
+		return normalized_dict
+	return value
 
 func _construct_application_hooks(value: Variant) -> Variant:
 	var fields: Array[String] = ["startGame", "partyDeath", "endAdventure", "shop", "temple"]
@@ -378,7 +430,7 @@ func _construct_safe_value_expression(value: Dictionary, depth: int) -> SafeExpr
 			_reject("Safe literal expression is malformed.")
 			return null
 		var expression := SafeExpressionDefinition.new(SafeExpressionDefinition.Kind.LITERAL)
-		expression.value = value["value"]
+		expression.value = _normalize_json_value(value["value"])
 		return expression
 	if not _exact_fields(value, ["kind", "scope", "stateScope", "ownerId", "name"]) or value["scope"] not in ["parameter", "local", "persistent", "context"] or value["stateScope"] != null and not value["stateScope"] is String or value["ownerId"] != null and not value["ownerId"] is String or not value["name"] is String or value["name"].is_empty():
 		_reject("Safe variable expression is malformed.")

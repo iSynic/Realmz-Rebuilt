@@ -52,6 +52,7 @@ var traitor: bool:
 	get: return _classic_traitor != 0
 	set(value): _classic_traitor = 1 if value else 0
 var conditions: ConditionSet
+var active_effects: Array[ActiveStatusEffect] = []
 var money: WealthState
 var _saves: Array[int] = []
 var _specials: Array[int] = []

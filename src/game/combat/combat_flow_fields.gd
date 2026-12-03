@@ -122,12 +122,12 @@ func _resolve_actor_field(state: GameState, content: RealmzContent, field: Persi
 		selections.append(SpellTargetSelection.for_monster(monster, definition))
 	var group: GroupSpellResolution
 	if character_caster != null:
-		group = _context.magic.resolve_character_group_spell(character_caster, character_targets, monster_targets, monster_definitions, spell, field.power_level, field.cast_level, rng, false, false)
+		group = _context.magic.resolve_character_group_spell(character_caster, character_targets, monster_targets, monster_definitions, spell, field.power_level, field.cast_level, rng, false, false, null, false, content.status_effects)
 	else:
 		var caster_definition := content.combat.monster_by_id(monster_caster.definition_id)
 		if caster_definition == null:
 			return COLLISION_INVALID
-		group = _context.magic.resolve_monster_group_spell(monster_caster, caster_definition, selections, spell, field.power_level, field.cast_level, rng, false, false)
+		group = _context.magic.resolve_monster_group_spell(monster_caster, caster_definition, selections, spell, field.power_level, field.cast_level, rng, false, false, null, false, content.status_effects)
 	if group == null or not group.cast or group.resolutions.size() != 1:
 		return COLLISION_INVALID
 	var resolution: SpellResolution = group.resolutions[0]

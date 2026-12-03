@@ -210,8 +210,8 @@ func respond(response: InteractionResponse) -> SessionStep:
 	if pending.kind == InteractionRequest.SHOP and shop_body != null and shop_body.action in [&"trade", &"equip", &"unequip"]:
 		return _respond_shop_trade(response, shop_body)
 	var combat_body := response.body as InteractionResponse.CombatBody
-	if pending.kind == InteractionRequest.COMBAT and combat_body != null and SessionIntentCoordinator.is_inventory_combat_action(combat_body.action):
-		_ensure_coordinators()
+	_ensure_coordinators()
+	if pending.kind == InteractionRequest.COMBAT and combat_body != null and SessionIntentCoordinator.is_inventory_combat_action(combat_body.action) and not _intent_coordinator.is_hooked_scenario_item_use(combat_body):
 		return _commit_coordinator_result(_intent_coordinator.submit_combat_inventory_response(combat_body))
 	if _context.session_interaction != null:
 		var session_result := _respond_session_interaction(response)
@@ -389,7 +389,8 @@ func _settle_field_deaths() -> void:
 		if character.current_health > 0:
 			living[character.id] = true
 		elif not _battle_at_boundary and not battle_now and _living_party_ids.has(character.id):
-			ConditionRules.clear_on_death(character)
+			var defs: Dictionary = _context.content.status_effects if _context.content != null else {}
+			ConditionRules.clear_on_death(character, defs)
 	_living_party_ids = living
 	_battle_at_boundary = battle_now
 

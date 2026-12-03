@@ -30,6 +30,18 @@ func add_monster(monster: MonsterState) -> bool:
 	return true
 
 
+func remove_monster(monster_id: String) -> bool:
+	if monster_id.is_empty() or not _monsters_by_id.has(monster_id):
+		return false
+	_monsters_by_id.erase(monster_id)
+	_sidelined.erase(monster_id)
+	for index: int in range(_monsters.size() - 1, -1, -1):
+		if _monsters[index].id == monster_id:
+			_monsters.remove_at(index)
+			return true
+	return true
+
+
 ## A death-macro subject revived by its own macro stays out of the battle, as in Castle killbody.
 func mark_sidelined(monster_id: String) -> bool:
 	if monster_by_id(monster_id) == null:

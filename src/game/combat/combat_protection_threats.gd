@@ -11,7 +11,7 @@ func _init(state: GameState, content: RealmzContent, friendly_traitor: int) -> v
 	for character: CharacterState in state.party.characters():
 		if character.current_health <= 0 or character.classic_traitor == friendly_traitor or not state.combat.battlefield.actors.has_actor(character.id): continue
 		if not state.character_spellcasting_blocked:
-			for spell_id: String in character.known_spells():
+			for spell_id: String in ActorEffectiveState.character_known_spells(character, content.magic, content.status_effects):
 				var spell := content.magic.spell_by_id(spell_id)
 				if spell != null and character.spell_points >= absi(spell.cost): _spell(spell)
 		for instance: ItemInstance in character.inventory():

@@ -4,7 +4,7 @@ class_name SaveEnvelope
 extends SessionSnapshot
 
 const FORMAT: String = "realmz2-save"
-const FORMAT_VERSION: int = 9
+const FORMAT_VERSION: int = 10
 const MAX_MAP_PREVIEW_BYTES: int = 256 * 1024
 
 var map_preview_jpeg: PackedByteArray = PackedByteArray()
@@ -59,8 +59,8 @@ static func from_data(value: Variant) -> SaveEnvelope:
 	var version := _integer(data.get("formatVersion"))
 	if not _envelope_fields_are_valid(data, version): return null
 	var game_data: Dictionary = data["gameState"]
-	if game_data.has("classicEncounterMemory") != (version == 9): return null
-	if not _combat_execution_fields_are_valid(game_data, version): return null
+	if game_data.has("classicEncounterMemory") != (version >= 9): return null
+	if not _combat_execution_fields_are_valid(game_data, version) or not _phase3_fields_are_valid(data, version): return null
 	var preview_jpeg := PackedByteArray()
 	if data.has("mapPreviewJpeg"):
 		if not data["mapPreviewJpeg"] is String or data["mapPreviewJpeg"].length() > MAX_MAP_PREVIEW_BYTES * 2:
@@ -89,7 +89,7 @@ static func from_data(value: Variant) -> SaveEnvelope:
 	# legacy VM copied from an older envelope; restore applies its coercion.
 	if version < 7 and not vm_state.legacy_values:
 		return null
-	if (version == 9) != (vm_state.execution != null): return null
+	if (version >= 9) != (vm_state.execution != null): return null
 	var typed_continuation := SessionContinuation.from_data(data["sessionContinuation"]) if not data["sessionContinuation"].is_empty() else null
 	if not data["sessionContinuation"].is_empty() and typed_continuation == null:
 		return null
@@ -109,7 +109,7 @@ static func from_data(value: Variant) -> SaveEnvelope:
 		return null
 	if version >= 6 and not _current_execution_facts_match(data, envelope):
 		return null
-	if version < 9: envelope.legacy_wire = data.duplicate(true)
+	if version < FORMAT_VERSION: envelope.legacy_wire = data.duplicate(true)
 	return envelope
 
 
@@ -117,12 +117,12 @@ static func _envelope_fields_are_valid(data: Dictionary, version: int) -> bool:
 	var fields: Array[String] = ["format", "formatVersion", "campaignId", "packageHash", "rulesVersion", "deviationIds", "viewRevision", "gameState", "rng", "scenarioVm", "scenarioActionState", "sessionContinuation", "battleReturnContinuation", "sessionInteraction"]
 	if version in [6, 7, 8]: fields.append("classicExecution")
 	if data.size() != fields.size() + (1 if data.has("mapPreviewJpeg") else 0) + (1 if data.has("characterArt") else 0): return false
-	if not data.has_all(fields) or data["format"] != FORMAT or version not in [5, 6, 7, 8, FORMAT_VERSION]: return false
+	if not data.has_all(fields) or data["format"] != FORMAT or version not in [5, 6, 7, 8, 9, FORMAT_VERSION]: return false
 	return _clock_shape_is_valid(data["gameState"], version) and _rules_shape_is_valid(data["gameState"], version)
 
 
 static func native_header(data: Dictionary, vm: ScenarioVmSnapshot, version: int) -> ClassicExecutionState:
-	if version == 9:
+	if version >= 9:
 		return vm.execution.classic.header if vm != null and vm.execution != null else null
 	return ClassicExecutionState.from_data(data["classicExecution"]) if version >= 6 else ClassicExecutionState.new()
 
@@ -138,12 +138,100 @@ static func _combat_execution_fields_are_valid(game: Dictionary, version: int) -
 	if value == null: return true
 	if not value is Dictionary: return false
 	var combat: Dictionary = value
-	return combat.has("spellDeathMacroFacts") == (version == 9) and combat.has("pendingOperations") == (version == 9)
+	return combat.has("spellDeathMacroFacts") == (version >= 9) and combat.has("pendingOperations") == (version >= 9)
+
+
+static func _phase3_fields_are_valid(data: Dictionary, version: int) -> bool:
+	if version >= FORMAT_VERSION:
+		return true
+	var game_value: Variant = data.get("gameState")
+	if game_value is Dictionary:
+		var game: Dictionary = game_value
+		if game.has("nextEffectSequence") or _legacy_party_has_phase3_fields(game.get("party")) or _legacy_combat_has_phase3_fields(game.get("combat")):
+			return false
+	var cont_value: Variant = data.get("sessionContinuation")
+	if cont_value is Dictionary:
+		var cont: Dictionary = cont_value
+		if cont.get("kind") == "safe-hook-resume":
+			return false
+	return not _legacy_vm_has_phase3_continuation(data.get("scenarioVm"))
+
+
+static func _legacy_party_has_phase3_fields(party_value: Variant) -> bool:
+	if not party_value is Dictionary:
+		return false
+	var party: Dictionary = party_value
+	if party.has("reserveCompanions"):
+		return true
+	var characters: Variant = party.get("characters")
+	if characters is Array:
+		for entry: Variant in characters:
+			if entry is Dictionary:
+				var char_dict: Dictionary = entry
+				if char_dict.has("activeEffects"):
+					return true
+	var allies: Variant = party.get("allies")
+	if allies is Array:
+		for entry: Variant in allies:
+			if entry is Dictionary:
+				var ally_dict: Dictionary = entry
+				if ally_dict.has("activeEffects") or ally_dict.has("companionId"):
+					return true
+	return false
+
+
+static func _legacy_combat_has_phase3_fields(combat_value: Variant) -> bool:
+	if not combat_value is Dictionary:
+		return false
+	var combat_dict: Dictionary = combat_value
+	var monsters: Variant = combat_dict.get("monsters")
+	if monsters is Array:
+		for entry: Variant in monsters:
+			if entry is Dictionary:
+				var mon_dict: Dictionary = entry
+				if mon_dict.has("activeEffects") or mon_dict.has("companionId"):
+					return true
+	return false
+
+
+static func _legacy_vm_has_phase3_continuation(vm_value: Variant) -> bool:
+	if not vm_value is Dictionary:
+		return false
+	var vm: Dictionary = vm_value
+	var v10_kinds := ["safe-companion-pick", "safe-acknowledge", "safe-character-pick", "safe-number-input"]
+	var pending: Variant = vm.get("pendingContinuation")
+	if pending is Dictionary:
+		var pending_dict: Dictionary = pending
+		if pending_dict.get("kind") in v10_kinds:
+			return true
+	var pending_req: Variant = vm.get("pendingRequest")
+	if pending_req is Dictionary:
+		var req_dict: Dictionary = pending_req
+		if req_dict.get("kind") == "scenario_number":
+			return true
+	var records: Variant = vm.get("records")
+	if not records is Array:
+		return false
+	for record_value: Variant in records:
+		if not record_value is Dictionary:
+			continue
+		var record_dict: Dictionary = record_value
+		var payload: Variant = record_dict.get("data")
+		if payload is Dictionary:
+			var payload_dict: Dictionary = payload
+			if payload_dict.has("keepSelectedAp"):
+				return true
+			var cont: Variant = payload_dict.get("continuation")
+			if cont is Dictionary:
+				var cont_dict: Dictionary = cont
+				if cont_dict.get("kind") in v10_kinds:
+					return true
+	return false
 
 
 static func _current_execution_facts_match(data: Dictionary, envelope: SaveEnvelope) -> bool:
 	var expected := {"scenarioVm": envelope.scenario_vm.to_data(), "sessionContinuation": {} if envelope.continuation == null else envelope.continuation.to_data(), "battleReturnContinuation": {} if envelope.battle_return_continuation == null else envelope.battle_return_continuation.to_data()}
-	if data["formatVersion"] == 9: expected["scenarioActionState"] = envelope.scenario_action_state.to_data()
+	if int(data["formatVersion"]) >= 9: expected["scenarioActionState"] = envelope.scenario_action_state.to_data()
 	for field: String in expected:
 		if CanonicalJson.encode(data[field]) != CanonicalJson.encode(expected[field]): return false
 	var combat := envelope.game_state.combat

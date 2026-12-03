@@ -58,7 +58,10 @@ func hostile_contact_target_id(state: GameState, actor_id: String, destination_o
 static func remove_defeated_position(combat: CombatState, actor_id: String, defeated: bool) -> void:
 	if not defeated or combat == null or combat.battlefield == null:
 		return
-	if combat.roster.monster_by_id(actor_id) != null:
+	var monster := combat.roster.monster_by_id(actor_id)
+	if monster != null:
+		if monster.current_health <= 0:
+			StatusEffectRules.clear_on_death_effects(monster.active_effects, {})
 		combat.battlefield.actors.remove_monster(actor_id)
 	else:
 		combat.battlefield.actors.remove_character(actor_id)

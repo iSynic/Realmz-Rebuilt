@@ -52,24 +52,27 @@ const PARTY_SEARCHING := 5
 ## returns without them. Negative (permanent) values stay. FD-CHARACTER-006
 ## deliberately applies the same clearing to a party member who falls outside
 ## combat, where Castle keeps the conditions.
-static func clear_on_death(character: CharacterState) -> void:
+static func clear_on_death(character: CharacterState, definitions: Dictionary = {}) -> void:
 	character.conditions.set_value(ANIMATED, 0)
 	character.conditions.clear_positive()
+	StatusEffectRules.clear_on_death_effects(character.active_effects, definitions)
 
 
-func tick_character(character: CharacterState, in_combat: bool = false, arithmetic: RealmzArithmetic = null) -> Array[DomainEvent]:
+func tick_character(character: CharacterState, in_combat: bool = false, arithmetic: RealmzArithmetic = null, definitions: Dictionary = {}) -> Array[DomainEvent]:
 	var events: Array[DomainEvent] = []
-	if character.conditions.is_active(REGENERATING) and (character.current_health > 0 if in_combat else character.current_health > -10) and character.current_health < character.maximum_health and not character.conditions.is_active(ANIMATED):
-		var healed := mini(absi(character.conditions.value(REGENERATING)), character.maximum_health - character.current_health)
-		if not in_combat or not character.conditions.is_active(TURNED_TO_STONE):
+	var max_hp := ActorEffectiveState.character_stat(character, &"maximum_health", definitions)
+	var animated := ActorEffectiveState.character_condition_value(character, ANIMATED, definitions)
+	if character.conditions.is_active(REGENERATING) and (character.current_health > 0 if in_combat else character.current_health > -10) and character.current_health < max_hp and animated == 0:
+		var healed := mini(absi(character.conditions.value(REGENERATING)), max_hp - character.current_health)
+		if not in_combat or not ActorEffectiveState.has_character_condition(character, TURNED_TO_STONE, definitions):
 			var regenerated := character.current_health + absi(character.conditions.value(REGENERATING))
-			character.current_health = mini(character.maximum_health, maxi(-10, arithmetic.signed_16(regenerated))) if arithmetic != null else character.current_health + healed
+			character.current_health = mini(max_hp, maxi(-10, arithmetic.signed_16(regenerated))) if arithmetic != null else character.current_health + healed
 		var payload := {"characterId": character.id, "condition": REGENERATING, "amount": absi(character.conditions.value(REGENERATING)) if in_combat else healed}
 		if in_combat: payload.merge({"health": character.current_health, "combat": true})
 		events.append(DomainEvent.new(&"condition_healed", payload))
 	var alive_before_damage := character.current_health > 0
 	for index: int in [DISEASED, POISONED]:
-		if character.conditions.is_active(index) and character.current_health > 0 and character.conditions.value(ANIMATED) > -1:
+		if character.conditions.is_active(index) and character.current_health > 0 and animated > -1:
 			var damage := absi(character.conditions.value(index))
 			character.current_health = arithmetic.signed_16(character.current_health - damage) if arithmetic != null else character.current_health - damage
 			var payload := {"characterId": character.id, "condition": index, "amount": damage}
@@ -78,14 +81,15 @@ func tick_character(character: CharacterState, in_combat: bool = false, arithmet
 	# FD-CHARACTER-006: falling to poison or disease outside combat clears timed
 	# conditions here, before later ticks of the same rest can regenerate them back.
 	if not in_combat and alive_before_damage and character.current_health <= 0:
-		clear_on_death(character)
+		clear_on_death(character, definitions)
 	if character.conditions.is_active(ENERGY_DRAIN) and character.current_health > 0:
 		var drained := character.spell_points - absi(character.conditions.value(ENERGY_DRAIN))
 		character.spell_points = maxi(0, arithmetic.signed_16(drained) if arithmetic != null else drained)
-	if character.conditions.is_active(ABSORBING_ENERGY) and (character.maximum_spell_points != 0 if in_combat else character.maximum_spell_points > 0) and character.current_health > 0:
+	var max_sp := ActorEffectiveState.character_stat(character, &"maximum_spell_points", definitions)
+	if character.conditions.is_active(ABSORBING_ENERGY) and (max_sp != 0 if in_combat else max_sp > 0) and character.current_health > 0:
 		var absorbed := character.spell_points + absi(character.conditions.value(ABSORBING_ENERGY))
-		character.spell_points = mini(character.maximum_spell_points, arithmetic.signed_16(absorbed) if arithmetic != null else absorbed)
-	if in_combat and character.conditions.is_active(CONFUSED) and character.traitor:
+		character.spell_points = mini(max_sp, arithmetic.signed_16(absorbed) if arithmetic != null else absorbed)
+	if in_combat and ActorEffectiveState.has_character_condition(character, CONFUSED, definitions) and character.traitor:
 		character.traitor = false
 		events.append(DomainEvent.new(&"combat_allegiance_restored", {"characterIds": [character.id]}))
 	for index: int in character.conditions.decay_positive():
@@ -110,10 +114,10 @@ func tick_party_conditions(party: PartyState) -> Array[DomainEvent]:
 	return events
 
 
-func tick_party(party: PartyState) -> Array[DomainEvent]:
+func tick_party(party: PartyState, definitions: Dictionary = {}) -> Array[DomainEvent]:
 	var events := tick_party_conditions(party)
 	for character: CharacterState in party.characters():
-		events.append_array(tick_character(character))
+		events.append_array(tick_character(character, false, null, definitions))
 	for ally: MonsterState in party.allies():
 		for index: int in ally.conditions.decay_positive():
 			var payload := {"allyId": ally.id, "condition": index}

@@ -22,12 +22,12 @@ func resolve(state: GameState, content: RealmzContent, caster: CharacterState, s
 		return _context.summoning().cast_character_summon(state, content, caster, spell, power_level, rng, target_coordinates, "classic-scroll", false, false)
 	if ClassicSpellSpecialEffectRules.is_combat_phase_spell(spell):
 		return _context.phase().cast_character_phase(state, content, caster, spell, power_level, cast_level, rng, target_coordinate, false, "classic-scroll", false)
-	_context.actions().prepare_character_turn(state.combat, caster)
+	_context.actions().prepare_character_turn(state.combat, caster, content.status_effects)
 	state.combat.turns.invalidate_undo()
 	if spell.target_type in [3, 4]:
 		return _resolve_area(state, content, caster, spell, power_level, cast_level, rng, target_coordinate, rotation, state_checkpoint, rng_checkpoint)
 	if spell.target_type == 7:
-		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, false)
+		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, false, null, false, content.status_effects)
 		return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_spell_failed", "The party scroll could not be resolved.") if party == null or not party.cast else _resolution.commit(state, content, caster, spell, power_level, cast_level, party, rng, INVALID_COORDINATE, 0, "classic-scroll", "", false)
 	if spell.target_type in [9, 10, 12]:
 		return _resolve_group(state, content, caster, spell, power_level, cast_level, rng, state_checkpoint, rng_checkpoint)
@@ -35,7 +35,7 @@ func resolve(state: GameState, content: RealmzContent, caster: CharacterState, s
 		return _resolve_repeated(state, content, caster, spell, power_level, cast_level, rng, target_ids, state_checkpoint, rng_checkpoint)
 	if spell.target_type == 6:
 		var ray_selections := _resolution.ray_selections(state, content, caster.id, target_id, spell, power_level)
-		var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng, false)
+		var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng, false, content.status_effects)
 		if ray == null or not ray.cast:
 			return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_spell_failed", "The ray scroll could not be resolved.")
 		return _resolution.commit(state, content, caster, spell, power_level, cast_level, ray, rng, INVALID_COORDINATE, 0, "classic-scroll", "", false)
@@ -53,7 +53,7 @@ func _resolve_area(state: GameState, content: RealmzContent, caster: CharacterSt
 	var area_targets := _resolution.group_targets(state, content, caster, spell, selected_ids, true)
 	if not bool(area_targets.get("ok", false)):
 		return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_target_unavailable", String(area_targets.get("error", "A scroll target is unavailable.")))
-	var area := _context.magic.resolve_character_group_spell(caster, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng, true, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true)
+	var area := _context.magic.resolve_character_group_spell(caster, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng, true, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true, content.status_effects)
 	if area == null or not area.cast:
 		if area != null and not area.error_code.is_empty():
 			return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, area.error_code, area.error_message)
@@ -65,7 +65,7 @@ func _resolve_group(state: GameState, content: RealmzContent, caster: CharacterS
 	var group_targets := _resolution.group_targets(state, content, caster, spell)
 	if not bool(group_targets.get("ok", false)):
 		return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_target_unavailable", String(group_targets.get("error", "A scroll target is unavailable.")))
-	var group := _context.magic.resolve_character_group_spell(caster, group_targets.get("characters", []), group_targets.get("monsters", []), group_targets.get("definitions", []), spell, power_level, cast_level, rng, false, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+	var group := _context.magic.resolve_character_group_spell(caster, group_targets.get("characters", []), group_targets.get("monsters", []), group_targets.get("definitions", []), spell, power_level, cast_level, rng, false, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), false, content.status_effects)
 	if group == null or not group.cast:
 		if group != null and not group.error_code.is_empty():
 			return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, group.error_code, group.error_message)
@@ -81,7 +81,7 @@ func _resolve_repeated(state: GameState, content: RealmzContent, caster: Charact
 			return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_target_unavailable", "A repeated-scroll target became unavailable.")
 		selections.append(selection)
 	var repeated_fields: Array[RefCounted] = []
-	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, false, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions())
+	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, false, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions(), false, content.status_effects)
 	if repeated == null or not repeated.cast:
 		return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"scroll_spell_failed", "The repeated scroll could not be resolved.")
 	return _resolution.commit(state, content, caster, spell, power_level, cast_level, repeated, rng, INVALID_COORDINATE, 0, "classic-scroll", "", false, repeated_fields)
@@ -94,7 +94,7 @@ func _resolve_targeted(state: GameState, content: RealmzContent, caster: Charact
 	var persistent_field: RefCounted = _context.fields().queue_persistent_field(state.combat, caster.id, spell, power_level, cast_level, rng, field_center, 0, 1) if spell.target_type == 5 else _context.fields().queue_single_actor_field(state, caster.id, effective_target_id, spell, power_level, cast_level, rng) if spell.target_type == 1 else null
 	if ClassicSpellConditionRules.is_combat_persistent_field_spell(spell) and persistent_field == null:
 		return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, &"persistent_field_queue_failed", "The self-centered scroll field could not be queued.")
-	var targeted := _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+	var targeted := _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), content.status_effects)
 	if targeted == null or not targeted.cast:
 		if targeted != null and not targeted.error_code.is_empty():
 			return CombatFlowSpellRollback.scroll(state, rng, state_checkpoint, rng_checkpoint, targeted.error_code, targeted.error_message)

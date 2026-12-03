@@ -58,6 +58,8 @@ func probe_character_item_spell(state: GameState, content: RealmzContent, caster
 	var instance := inventory_instance(caster, instance_id)
 	var item: ItemDefinition = null if instance == null else content.items.item_by_id(instance.definition_id)
 	var spell: SpellDefinition = null if item == null else content.magic.spell_by_classic_id(item.special_2)
+	if content.has_rule_hooks_capability and item != null and item.script_hooks.has("onUse") and spell == null:
+		return CombatSpellCastProbe.permitted()
 	var authored_power := absi(item.special_1)
 	var power_level := combat.turns.staged_random_item_power(caster_id, instance.id) if authored_power == 8 else authored_power
 	var summon_spell: bool = CombatFlowSummoning.is_summon_spell(spell)
@@ -151,7 +153,7 @@ func use_spell_item(state: GameState, content: RealmzContent, caster_id: String,
 	if authored_power == 8 and power_level == 0:
 		var stage_state_checkpoint := state.to_data()
 		var stage_rng_checkpoint := rng.checkpoint()
-		_context.actions().prepare_character_turn(state.combat, caster)
+		_context.actions().prepare_character_turn(state.combat, caster, content.status_effects)
 		power_level = rng.draw(7, StringName("combat.item.power.%s" % instance.id))
 		if not state.combat.turns.stage_random_item_power(caster.id, instance.id, power_level, item.id if state.adventure_rules.free_targeting_cancellation else ""):
 			return CombatFlowSpellRollback.item(state, rng, stage_state_checkpoint, stage_rng_checkpoint, &"item_power_stage_failed", "The random item power could not be staged for targeting.")
@@ -170,7 +172,7 @@ func use_spell_item(state: GameState, content: RealmzContent, caster_id: String,
 		return CombatFlowResult.failed(&"item_charge_commit_failed", "The validated item charge could not be committed.")
 	var cast_level := spell.classic_tier()
 	if not ClassicSpellSpecialEffectRules.is_combat_phase_spell(spell) and not ClassicSpellSourceRules.is_application_transport_projectile_item_profile(spell) and not summon_spell:
-		_context.actions().prepare_character_turn(state.combat, caster)
+		_context.actions().prepare_character_turn(state.combat, caster, content.status_effects)
 		state.combat.turns.invalidate_undo()
 	var result := _resolve_spell_item(state, content, caster, instance, item, spell, power_level, cast_level, rng, target_id, target_coordinate, rotation, target_ids, target_coordinates, summon_spell, state_checkpoint, rng_checkpoint)
 	if not result.ok:
@@ -198,7 +200,7 @@ func _resolve_spell_item(state: GameState, content: RealmzContent, caster: Chara
 	elif spell.target_type == 6:
 		result = _resolve_ray_spell_item(state, content, caster, instance, spell, power_level, cast_level, rng, target_id, state_checkpoint, rng_checkpoint)
 	elif spell.target_type == 7:
-		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, false)
+		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, false, null, false, content.status_effects)
 		result = CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"item_spell_failed", "The party item spell could not be resolved.") if party == null or not party.cast else _resolution.commit(state, content, caster, spell, power_level, cast_level, party, rng, INVALID_COORDINATE, 0, "classic-item", instance.id, false)
 	elif spell.target_type in [9, 10, 12]:
 		result = _resolve_group_spell_item(state, content, caster, instance, spell, power_level, cast_level, rng, state_checkpoint, rng_checkpoint)
@@ -210,7 +212,7 @@ func _resolve_spell_item(state: GameState, content: RealmzContent, caster: Chara
 ## A destination replaces the target actor's square (Castle's animated missile slot square).
 func _resolve_ray_spell_item(state: GameState, content: RealmzContent, caster: CharacterState, instance: ItemInstance, spell: SpellDefinition, power_level: int, cast_level: int, rng: RealmzRng, target_id: String, state_checkpoint: Dictionary, rng_checkpoint: Dictionary, animated: bool = false, destination: Vector2i = INVALID_COORDINATE) -> CombatFlowResult:
 	var ray_selections := _resolution.ray_selections(state, content, caster.id, target_id, spell, power_level) if destination == INVALID_COORDINATE else _resolution.ray_selections_toward(state, content, caster.id, destination, spell)
-	var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng, false)
+	var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng, false, content.status_effects)
 	if ray == null or not ray.cast:
 		return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"item_spell_failed", "The item ray spell could not be resolved.")
 	return _resolution.commit(state, content, caster, spell, power_level, cast_level, ray, rng, INVALID_COORDINATE, 0, "classic-item", instance.id, false, [], animated)
@@ -227,7 +229,7 @@ func _resolve_area_spell_item(state: GameState, content: RealmzContent, caster: 
 	var area_targets := _resolution.group_targets(state, content, caster, spell, selected_ids, true)
 	if not bool(area_targets.get("ok", false)):
 		return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"item_target_unavailable", String(area_targets.get("error", "An item target is unavailable.")))
-	var area := _context.magic.resolve_character_projectile_item(caster, content.characters.caste_by_id(caster.caste_id), item, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng) if ClassicSpellSourceRules.is_application_area_projectile_item_profile(spell) else _context.magic.resolve_character_group_spell(caster, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng, true, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true)
+	var area := _context.magic.resolve_character_projectile_item(caster, content.characters.caste_by_id(caster.caste_id), item, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng, content.status_effects) if ClassicSpellSourceRules.is_application_area_projectile_item_profile(spell) else _context.magic.resolve_character_group_spell(caster, area_targets.get("characters", []), area_targets.get("monsters", []), area_targets.get("definitions", []), spell, power_level, cast_level, rng, true, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true, content.status_effects)
 	if area == null or not area.cast:
 		if area != null and not area.error_code.is_empty():
 			return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, area.error_code, area.error_message)
@@ -243,7 +245,7 @@ func _resolve_repeated_spell_item(state: GameState, content: RealmzContent, cast
 			return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"item_target_unavailable", "A repeated-item target became unavailable.")
 		selections.append(repeated_selection)
 	var repeated_fields: Array[RefCounted] = []
-	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, false, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions())
+	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, false, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions(), false, content.status_effects)
 	if repeated == null or not repeated.cast:
 		return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"item_spell_failed", "The repeated item spell could not be resolved.")
 	return _resolution.commit(state, content, caster, spell, power_level, cast_level, repeated, rng, INVALID_COORDINATE, 0, "classic-item", instance.id, false, repeated_fields)
@@ -264,7 +266,7 @@ func _resolve_group_spell_item(state: GameState, content: RealmzContent, caster:
 			return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, &"spell_target_unavailable", "An item spell target has no immutable monster definition.")
 		monster_targets.append(monster)
 		monster_definitions.append(definition)
-	var group := _context.magic.resolve_character_group_spell(caster, character_targets, monster_targets, monster_definitions, spell, power_level, cast_level, rng, false, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+	var group := _context.magic.resolve_character_group_spell(caster, character_targets, monster_targets, monster_definitions, spell, power_level, cast_level, rng, false, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), false, content.status_effects)
 	if group == null or not group.cast:
 		if group != null and not group.error_code.is_empty():
 			return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, group.error_code, group.error_message)
@@ -297,7 +299,13 @@ func character_item_spell_options(state: GameState, content: RealmzContent, cast
 		result.append_array(power_options)
 	for instance: ItemInstance in caster.inventory():
 		var item := content.items.item_by_id(instance.definition_id)
-		if item == null or item.special_1 != -23 or not staged_instance_id.is_empty() and staged_instance_id != instance.id:
+		if item == null or not staged_instance_id.is_empty() and staged_instance_id != instance.id:
+			continue
+		if content.has_rule_hooks_capability and item.script_hooks.has("onUse") and content.magic.spell_by_classic_id(item.special_2) == null:
+			if caster.current_health > 0 and not ActorEffectiveState.has_character_condition(caster, ConditionRules.ANIMATED, content.status_effects) and (item.initial_charges == 0 or instance.charges != 0):
+				result.append(CombatItemOptionView.new(instance, item, null, 0, null, "Use item", &"automatic"))
+			continue
+		if item.special_1 != -23:
 			continue
 		var probe := _context.inventory.classic_door_item_probe(caster, instance, item, content.characters.race_by_id(caster.race_id), content.characters.caste_by_id(caster.caste_id), true, content.scenario.program_by_id("xap:%d" % item.special_5) != null)
 		if probe.allowed:
@@ -429,24 +437,24 @@ func cast_spell(state: GameState, content: RealmzContent, caster_id: String, tar
 			return CombatFlowResult.failed(&"area_target_required", "A fixed or power area spell requires a battlefield coordinate.")
 		var state_checkpoint := state.to_data()
 		var rng_checkpoint := rng.checkpoint()
-		_context.actions().prepare_character_turn(combat, caster)
+		_context.actions().prepare_character_turn(combat, caster, content.status_effects)
 		combat.turns.invalidate_undo()
 		var area_result := _resolution.cast_area(state, content, caster, spell, power_level, cast_level, rng, target_coordinate, rotation)
 		return area_result if area_result.ok else CombatFlowSpellRollback.character_area(state, rng, state_checkpoint, rng_checkpoint, area_result.error_code, area_result.error_message)
 	var targeted_state_checkpoint := state.to_data() if spell.target_type == 5 and ClassicSpellConditionRules.is_combat_persistent_field_spell(spell) or ClassicSpellConditionRules.is_combat_single_actor_field_spell(spell) or ClassicSpellSpecialEffectRules.is_combat_polymorph_spell(spell) else {}
 	var targeted_rng_checkpoint := rng.checkpoint() if not targeted_state_checkpoint.is_empty() else {}
-	_context.actions().prepare_character_turn(combat, caster)
+	_context.actions().prepare_character_turn(combat, caster, content.status_effects)
 	combat.turns.invalidate_undo()
 	if spell.target_type in [9, 10, 12]:
 		return _resolution.cast_group(state, content, caster, spell, power_level, cast_level, rng)
 	if spell.target_type == 7:
-		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, true)
+		var party := _context.magic.resolve_character_group_spell(caster, [], [], [], spell, power_level, cast_level, rng, true, true, null, false, content.status_effects)
 		return CombatFlowResult.failed(&"spell_cast_failed", "The party spell could not be cast with the available spell points.") if party == null or not party.cast else _resolution.commit(state, content, caster, spell, power_level, cast_level, party, rng)
 	if spell.target_type == 0:
 		return _cast_learned_repeated_spell(state, content, caster, spell, power_level, cast_level, rng, target_ids)
 	if spell.target_type == 6:
 		var ray_selections := _resolution.ray_selections(state, content, caster.id, target_id, spell, power_level)
-		var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng)
+		var ray := _context.magic.resolve_character_ray_spell(caster, ray_selections, spell, power_level, cast_level, rng, true, content.status_effects)
 		if ray == null or not ray.cast:
 			return CombatFlowResult.failed(&"spell_cast_failed", "The ray spell could not be cast with the available spell points.")
 		return _resolution.commit(state, content, caster, spell, power_level, cast_level, ray, rng)
@@ -457,7 +465,7 @@ func cast_spell(state: GameState, content: RealmzContent, caster_id: String, tar
 	var persistent_field: RefCounted = _context.fields().queue_persistent_field(combat, caster.id, spell, power_level, cast_level, rng, field_center, 0, 1) if spell.target_type == 5 else _context.fields().queue_single_actor_field(state, caster.id, effective_target_id, spell, power_level, cast_level, rng) if spell.target_type == 1 else null
 	if ClassicSpellConditionRules.is_combat_persistent_field_spell(spell) and persistent_field == null:
 		return CombatFlowSpellRollback.character_targeted(state, rng, targeted_state_checkpoint, targeted_rng_checkpoint, &"persistent_field_queue_failed", "The self-centered spell field could not be queued.")
-	var targeted := _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+	var targeted := _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), content.status_effects)
 	if targeted == null or not targeted.cast:
 		if targeted != null and not targeted.error_code.is_empty():
 			return CombatFlowSpellRollback.character_targeted(state, rng, targeted_state_checkpoint, targeted_rng_checkpoint, targeted.error_code, targeted.error_message) if not targeted_state_checkpoint.is_empty() else CombatFlowResult.failed(targeted.error_code, targeted.error_message)
@@ -473,7 +481,7 @@ func _cast_learned_repeated_spell(state: GameState, content: RealmzContent, cast
 			return CombatFlowResult.failed(&"spell_target_unavailable", "A selected repeated-spell target is unavailable.")
 		selections.append(repeated_selection)
 	var repeated_fields: Array[RefCounted] = []
-	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, true, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions())
+	var repeated := _context.magic.resolve_character_repeated_spell(caster, selections, spell, power_level, cast_level, rng, true, _context.fields().repeated_field_callback(state, spell, caster.id, target_ids, power_level, cast_level, rng, repeated_fields), content.items.definitions(), false, content.status_effects)
 	if repeated == null or not repeated.cast:
 		return CombatFlowResult.failed(&"spell_cast_failed", "The repeated-target spell could not be cast with the available spell points.")
 	return _resolution.commit(state, content, caster, spell, power_level, cast_level, repeated, rng, INVALID_COORDINATE, 0, "classic", "", true, repeated_fields)

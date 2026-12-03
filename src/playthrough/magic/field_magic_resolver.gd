@@ -43,7 +43,10 @@ static func resolve(context: SessionWorkflowContext, caster: CharacterState, sel
 		if definition == null:
 			return null
 		definitions.append(definition)
-	return context.rules.magic.resolve_field_spell(caster, targets, spell, power, context.rng, castes, races, spend_spell_points, allow_empty, context.content.items.definitions(), allies, definitions)
+	var prev_hooks := context.rules.magic.set_hook_context(RuleHookContext.active(context.state, context.content, context.rules.hooks, context.events))
+	var resolved := context.rules.magic.resolve_field_spell(caster, targets, spell, power, context.rng, castes, races, spend_spell_points, allow_empty, context.content.items.definitions(), allies, definitions, context.content.status_effects)
+	context.rules.magic.set_hook_context(prev_hooks)
+	return resolved
 
 
 static func append_events(context: SessionWorkflowContext, events: Array[DomainEvent], character: CharacterState, spell: SpellDefinition, power: int, resolution: GroupSpellResolution, sound_source: StringName, state_source: StringName, event_kind: StringName, event_context: Dictionary = {}) -> Array[AgeUpdateRequestBody]:

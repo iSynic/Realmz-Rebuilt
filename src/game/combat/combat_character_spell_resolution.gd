@@ -80,7 +80,7 @@ func cast_group(state: GameState, content: RealmzContent, caster: CharacterState
 	var targets := group_targets(state, content, caster, spell, {}, false, "A group spell target has no immutable monster definition.")
 	if not bool(targets.get("ok", false)):
 		return CombatFlowResult.failed(targets.get("errorCode", &"spell_target_unavailable"), String(targets.get("error", "A group spell target is unavailable.")))
-	var group := _context.magic.resolve_character_group_spell(caster, targets.get("characters", []), targets.get("monsters", []), targets.get("definitions", []), spell, power_level, cast_level, rng, false, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+	var group := _context.magic.resolve_character_group_spell(caster, targets.get("characters", []), targets.get("monsters", []), targets.get("definitions", []), spell, power_level, cast_level, rng, false, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), false, content.status_effects)
 	if group == null or not group.cast:
 		if group != null and not group.error_code.is_empty():
 			return CombatFlowResult.failed(group.error_code, group.error_message)
@@ -100,8 +100,8 @@ func cast_area(state: GameState, content: RealmzContent, caster: CharacterState,
 	var targets := group_targets(state, content, caster, spell, selected_ids, true, "An area spell target has no immutable monster definition.")
 	if not bool(targets.get("ok", false)):
 		return CombatFlowResult.failed(targets.get("errorCode", &"spell_target_unavailable"), String(targets.get("error", "An area spell target is unavailable.")))
-	_context.actions().prepare_character_turn(combat, caster)
-	var area := _context.magic.resolve_character_group_spell(caster, targets.get("characters", []), targets.get("monsters", []), targets.get("definitions", []), spell, power_level, cast_level, rng, true, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true)
+	_context.actions().prepare_character_turn(combat, caster, content.status_effects)
+	var area := _context.magic.resolve_character_group_spell(caster, targets.get("characters", []), targets.get("monsters", []), targets.get("definitions", []), spell, power_level, cast_level, rng, true, true, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), true, content.status_effects)
 	if area == null or not area.cast:
 		if area != null and not area.error_code.is_empty():
 			return CombatFlowResult.failed(area.error_code, area.error_message)
@@ -126,9 +126,9 @@ func resolve_targeted_item(state: GameState, content: RealmzContent, caster: Cha
 		else:
 			monster_targets.append(selection.monster)
 			definitions.append(selection.monster_definition)
-		targeted = _context.magic.resolve_character_projectile_item(caster, content.characters.caste_by_id(caster.caste_id), item, character_targets, monster_targets, definitions, spell, power_level, cast_level, rng)
+		targeted = _context.magic.resolve_character_projectile_item(caster, content.characters.caste_by_id(caster.caste_id), item, character_targets, monster_targets, definitions, spell, power_level, cast_level, rng, content.status_effects)
 	else:
-		targeted = _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()))
+		targeted = _context.magic.resolve_character_targeted_spell(caster, selection, spell, power_level, cast_level, rng, false, MonsterPolymorphContext.new(content, state.monster_set, state.difficulty, state.clock.day()), content.status_effects)
 	if targeted == null or not targeted.cast:
 		if targeted != null and not targeted.error_code.is_empty():
 			return CombatFlowSpellRollback.item(state, rng, state_checkpoint, rng_checkpoint, targeted.error_code, targeted.error_message)

@@ -26,6 +26,7 @@ func run() -> void:
 	_test_opcode_48_bonus_reward_chain(loaded.content)
 	_test_corrupt_reward_boundaries(loaded.content)
 	_test_cursed_item_treasure_disclosure(loaded.content)
+	_test_iconless_item_reward(loaded.content)
 
 
 func _test_treasure_carried_item_drop(content: RealmzContent) -> void:
@@ -623,3 +624,23 @@ func _test_cursed_item_treasure_disclosure(content: RealmzContent) -> void:
 	caste.caste_class = original_caste_class
 	content.items = ItemCatalog.new(original_items)
 	content.magic = SpellCatalog.new(original_spells)
+
+
+func _test_iconless_item_reward(content: RealmzContent) -> void:
+	# A scenario's unauthored custom slot, as Classic's incidental battle loot can select it.
+	var blank_item := ItemDefinition.new("item.blank-custom-slot", 877, "Unknown item")
+	blank_item.unidentified_name = "Unknown item"
+	var original_items: Array[ItemDefinition] = content.items.definitions()
+	var new_items: Array[ItemDefinition] = []
+	new_items.assign(original_items)
+	new_items.append(blank_item)
+	content.items = ItemCatalog.new(new_items)
+	var character := _character(content, "reward.iconless", "Recipient", 500, -100_000)
+	var state := GameState.new(PartyState.new(content.start_map_id, content.start_coordinate, [character]), RealmzClock.new())
+	var workflow := ClassicRewardWorkflow.new(content, state, RealmzRng.new(7), RealmzRules.new())
+	var opened := workflow.begin_reward(&"scenario", "iconless-test", 0, WealthState.new(), [blank_item.id], "req.iconless.open")
+	assert_equal(opened.state, ScenarioRuntimeOperationResult.State.WAITING, "a reward item without artwork still opens Treasure")
+	if opened.state == ScenarioRuntimeOperationResult.State.WAITING:
+		var row: Dictionary = opened.interaction.body.to_data()["items"][0]
+		assert_equal([row["definitionId"], row["name"]], [blank_item.id, "Unknown item"], "the iconless reward item is offered by name")
+	content.items = ItemCatalog.new(original_items)

@@ -6,6 +6,7 @@ func run() -> void:
 	_test_imported_battle_missing_monster_is_deferred_with_exact_warning()
 	_test_imported_monster_out_of_catalog_item_is_deferred_with_exact_slot_warning()
 	_test_schema_v4_native_monster_values()
+	_test_schema_v9_classic_hostile_team()
 
 
 func _test_imported_attack_count_round_trips_while_fresh_package_stays_strict() -> void:
@@ -72,6 +73,34 @@ func _test_schema_v4_native_monster_values() -> void:
 	assert_not_null(decoded, "v4 imports preserve full native monster ranges")
 	if decoded != null:
 		assert_equal([decoded[0].magic_to_hit, decoded[0].random_weapon_table], [-128, 32768], "native signed-byte and signed-short magnitude survive typed decoding")
+
+
+func _test_schema_v9_classic_hostile_team() -> void:
+	var record := _monster_record(0)
+	record["traitor"] = true
+	record["classicTraitor"] = 2
+	var decoder := PackageEncounterContentDecoder.new()
+	for version: int in [3, 7, 8]:
+		assert_equal(decoder.decode_monsters([record], true, version), null, "schema v%d rejects classicTraitor" % version)
+	for imported: bool in [false, true]:
+		var decoded: Variant = decoder.decode_monsters([record], imported, 9)
+		assert_not_null(decoded, "v9 admits an exact hostile team for either origin")
+		if decoded != null:
+			var monsters: Array[MonsterDefinition] = decoded
+			assert_equal([monsters[0].classic_traitor, monsters[0].traitor], [2, true], "the typed definition keeps team 2 and its derived party split")
+	for invalid: Array in [[true, 128], [true, -129], [false, 2], [true, 0], [true, 1.5]]:
+		var bad := record.duplicate(true)
+		bad["traitor"] = invalid[0]
+		bad["classicTraitor"] = invalid[1]
+		assert_equal(decoder.decode_monsters([bad], true, 9), null, "v9 rejects classicTraitor %s with traitor %s" % [invalid[1], invalid[0]])
+	var missing := record.duplicate(true)
+	missing.erase("classicTraitor")
+	assert_equal(decoder.decode_monsters([missing], true, 9), null, "v9 requires classicTraitor")
+	var legacy: Variant = decoder.decode_monsters([missing], true, 8)
+	assert_not_null(legacy, "v8 keeps its boolean-only monster shape")
+	if legacy != null:
+		var legacy_monsters: Array[MonsterDefinition] = legacy
+		assert_equal(legacy_monsters[0].classic_traitor, 1, "a pre-v9 hostile monster is team 1")
 
 
 func _monster_record(attack_count: int, item_ids: Array[String] = ["", "", "", "", "", ""]) -> Dictionary:
